@@ -51,8 +51,8 @@ fn state_style(s: State) -> Style {
 
 fn state_icon(s: State) -> &'static str {
     match s {
-        State::Good => "✔",
-        State::Bad => "✘",
+        State::Good => "✓",
+        State::Bad => "✗",
         State::Warn => "!",
         State::Info => "•",
     }

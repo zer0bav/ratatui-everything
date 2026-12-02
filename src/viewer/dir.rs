@@ -89,7 +89,7 @@ fn icon(e: &Entry) -> &'static str {
     } else if e.is_link {
         "↪ "
     } else if e.exec {
-        "⚙ "
+        "* "
     } else {
         "  "
     }

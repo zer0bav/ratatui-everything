@@ -352,9 +352,12 @@ impl DataTable {
                 let row = &self.rows[ri];
                 let cells = cols.iter().map(|&c| {
                     let v = row.get(c).map(String::as_str).unwrap_or("");
+                    // Empty cells stay unstyled, so a reversed selection row does not
+                    // turn them into solid colored blocks.
                     let mut st = self
                         .styler
                         .as_ref()
+                        .filter(|_| !v.is_empty())
                         .map(|s| s(ri, c, v))
                         .unwrap_or_default();
                     if vi == self.scroll.sel && c == self.col {

@@ -144,68 +144,183 @@ fn xml_escape(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// Geometry of a block-element glyph as fractions of the cell: (x, y, w, h, opacity).
+/// Drawing these as rectangles keeps bars and sparklines crisp in any font.
+fn block_geometry(sym: &str) -> Option<(f32, f32, f32, f32, f32)> {
+    let eighth = |n: f32| Some((0.0, 1.0 - n / 8.0, 1.0, n / 8.0, 1.0));
+    let left = |n: f32| Some((0.0, 0.0, n / 8.0, 1.0, 1.0));
+    match sym {
+        "█" => Some((0.0, 0.0, 1.0, 1.0, 1.0)),
+        "▀" => Some((0.0, 0.0, 1.0, 0.5, 1.0)),
+        "▄" => eighth(4.0),
+        "▐" => Some((0.5, 0.0, 0.5, 1.0, 1.0)),
+        "▁" => eighth(1.0),
+        "▂" => eighth(2.0),
+        "▃" => eighth(3.0),
+        "▅" => eighth(5.0),
+        "▆" => eighth(6.0),
+        "▇" => eighth(7.0),
+        "▏" => left(1.0),
+        "▎" => left(2.0),
+        "▍" => left(3.0),
+        "▌" => left(4.0),
+        "▋" => left(5.0),
+        "▊" => left(6.0),
+        "▉" => left(7.0),
+        "░" => Some((0.0, 0.0, 1.0, 1.0, 0.25)),
+        "▒" => Some((0.0, 0.0, 1.0, 1.0, 0.5)),
+        "▓" => Some((0.0, 0.0, 1.0, 1.0, 0.75)),
+        "─" => Some((0.0, 0.47, 1.0, 0.06, 1.0)),
+        "━" => Some((0.0, 0.44, 1.0, 0.12, 1.0)),
+        "│" => Some((0.45, 0.0, 0.1, 1.0, 1.0)),
+        _ => None,
+    }
+}
+
 /// Render the buffer as a standalone SVG "screenshot" with a window frame.
+///
+/// Every glyph is placed at its own cell coordinate (`x="x1 x2 ..."`), so the layout stays
+/// on the grid whatever font the viewer falls back to, and browsers cannot collapse spaces.
 pub fn buffer_to_svg(buf: &Buffer) -> String {
     let area = buf.area;
     let (cw, ch, pad, bar) = (8.4f32, 18.0f32, 14.0f32, 30.0f32);
     let w = pad * 2.0 + area.width as f32 * cw;
     let h = bar + pad + area.height as f32 * ch + pad;
-    let mut bg_rects = String::new();
+    // Three layers: cell backgrounds, block glyphs drawn as shapes, then text.
+    let mut rects = String::new();
+    let mut blocks = String::new();
     let mut texts = String::new();
+
+    // (y fraction, height fraction, opacity, color, x, width)
+    type BlockRun = (f32, f32, f32, String, f32, f32);
+    let flush_block = |out: &mut String, run: &mut Option<BlockRun>, ty: f32| {
+        if let Some((by, bh, op, color, rx, rw)) = run.take() {
+            let opacity = if op < 1.0 {
+                format!(r#" fill-opacity="{op}""#)
+            } else {
+                String::new()
+            };
+            out.push_str(&format!(
+                r#"<rect x="{rx:.1}" y="{:.1}" width="{:.1}" height="{:.1}" fill="{color}"{opacity}/>"#,
+                ty + by * ch,
+                rw + 0.3,
+                bh * ch + 0.3
+            ));
+        }
+    };
+
+    type TextKey = (String, Modifier);
+    let flush_text =
+        |texts: &mut String, cur: &mut Option<(TextKey, Vec<f32>, String)>, baseline: f32| {
+            if let Some(((fill, m), xs, chars)) = cur.take() {
+                let mut attrs = format!(r#" fill="{fill}""#);
+                if m.contains(Modifier::BOLD) {
+                    attrs.push_str(r#" font-weight="bold""#);
+                }
+                if m.contains(Modifier::ITALIC) {
+                    attrs.push_str(r#" font-style="italic""#);
+                }
+                if m.contains(Modifier::UNDERLINED) {
+                    attrs.push_str(r#" text-decoration="underline""#);
+                }
+                if m.contains(Modifier::DIM) {
+                    attrs.push_str(r#" opacity="0.6""#);
+                }
+                let xs: Vec<String> = xs.iter().map(|x| format!("{x:.1}")).collect();
+                texts.push_str(&format!(
+                    r#"<text x="{}" y="{baseline:.1}"{attrs}>{}</text>"#,
+                    xs.join(" "),
+                    xml_escape(&chars)
+                ));
+            }
+        };
+
     for y in area.top()..area.bottom() {
         let ty = bar + pad + (y - area.top()) as f32 * ch;
+        let baseline = ty + ch * 0.76;
+        let mut cur: Option<(TextKey, Vec<f32>, String)> = None;
+        let mut bg_run: Option<(String, f32, f32)> = None;
+        let mut block_run: Option<BlockRun> = None;
         let mut x = area.left();
         while x < area.right() {
             let cell = &buf[(x, y)];
-            let reversed = cell.modifier.contains(Modifier::REVERSED);
+            let sym = cell.symbol();
+            let cells = sym.width().max(1) as u16;
+            let cx = pad + (x - area.left()) as f32 * cw;
+            let cell_w = cells as f32 * cw;
             let (mut fg, mut bg) = (hex_color(cell.fg), hex_color(cell.bg));
-            if reversed {
-                let f = fg.clone().unwrap_or_else(|| DEFAULT_FG.into());
-                let b = bg.clone().unwrap_or_else(|| DEFAULT_BG.into());
+            if cell.modifier.contains(Modifier::REVERSED) {
+                let f = fg.unwrap_or_else(|| DEFAULT_FG.into());
+                let b = bg.unwrap_or_else(|| DEFAULT_BG.into());
                 fg = Some(b);
                 bg = Some(f);
             }
-            // Group a run of cells with identical style.
-            let start = x;
-            let mut text = String::new();
-            let key = (cell.fg, cell.bg, cell.modifier);
-            while x < area.right() {
-                let c = &buf[(x, y)];
-                if (c.fg, c.bg, c.modifier) != key {
-                    break;
+            let fg = fg.unwrap_or_else(|| DEFAULT_FG.into());
+
+            // Background: merge neighbouring cells with the same color.
+            match (&mut bg_run, bg) {
+                (Some((c, _, rw)), Some(b)) if *c == b => *rw += cell_w,
+                (run, b) => {
+                    if let Some((c, rx, rw)) = run.take() {
+                        rects.push_str(&format!(r#"<rect x="{rx:.1}" y="{ty:.1}" width="{:.1}" height="{ch:.1}" fill="{c}"/>"#, rw + 0.3));
+                    }
+                    *run = b.map(|b| (b, cx, cell_w));
                 }
-                let sym = c.symbol();
-                text.push_str(if sym.is_empty() { " " } else { sym });
-                x += sym.width().max(1) as u16;
             }
-            let tx = pad + (start - area.left()) as f32 * cw;
-            let run_w = (x - start) as f32 * cw;
-            if let Some(b) = &bg {
-                bg_rects.push_str(&format!(
-                    r#"<rect x="{tx:.1}" y="{ty:.1}" width="{:.1}" height="{ch:.1}" fill="{b}"/>"#,
-                    run_w + 0.4
+
+            let block = block_geometry(sym);
+            // Full-width blocks with the same shape and color merge into one rectangle,
+            // so translucent shades (░) do not show seams between cells.
+            let full = block
+                .filter(|b| b.0 == 0.0 && b.2 == 1.0)
+                .map(|b| (b.1, b.3, b.4, fg.clone()));
+            let same_run = match (&block_run, &full) {
+                (Some(r), Some(f)) => (r.0, r.1, r.2, &r.3) == (f.0, f.1, f.2, &f.3),
+                _ => false,
+            };
+            if !same_run {
+                flush_block(&mut blocks, &mut block_run, ty);
+            }
+            if let Some((by, bh, op, color)) = full {
+                flush_text(&mut texts, &mut cur, baseline);
+                match block_run.as_mut() {
+                    Some(r) => r.5 += cell_w,
+                    None => block_run = Some((by, bh, op, color, cx, cell_w)),
+                }
+            } else if let Some((bx, by, bw, bh, op)) = block {
+                flush_text(&mut texts, &mut cur, baseline);
+                let opacity = if op < 1.0 {
+                    format!(r#" fill-opacity="{op}""#)
+                } else {
+                    String::new()
+                };
+                blocks.push_str(&format!(
+                    r#"<rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" fill="{fg}"{opacity}/>"#,
+                    cx + bx * cw,
+                    ty + by * ch,
+                    bw * cw + 0.3,
+                    bh * ch + 0.3
                 ));
+            } else if !sym.trim().is_empty() {
+                let key = (fg, cell.modifier - Modifier::REVERSED);
+                if cur.as_ref().is_some_and(|(k, _, _)| *k != key) {
+                    flush_text(&mut texts, &mut cur, baseline);
+                }
+                let entry = cur.get_or_insert_with(|| (key, Vec::new(), String::new()));
+                // One x per character; extra chars of a grapheme share the cell.
+                for (i, c) in sym.chars().enumerate() {
+                    entry.1.push(if i == 0 { cx } else { cx + 0.01 });
+                    entry.2.push(c);
+                }
             }
-            if text.trim().is_empty() {
-                continue;
-            }
-            let mut attrs = format!(r#" fill="{}""#, fg.as_deref().unwrap_or(DEFAULT_FG));
-            if cell.modifier.contains(Modifier::BOLD) {
-                attrs.push_str(r#" font-weight="bold""#);
-            }
-            if cell.modifier.contains(Modifier::ITALIC) {
-                attrs.push_str(r#" font-style="italic""#);
-            }
-            if cell.modifier.contains(Modifier::UNDERLINED) {
-                attrs.push_str(r#" text-decoration="underline""#);
-            }
-            if cell.modifier.contains(Modifier::DIM) {
-                attrs.push_str(r#" opacity="0.6""#);
-            }
-            texts.push_str(&format!(
-                r#"<text x="{tx:.1}" y="{:.1}" textLength="{run_w:.1}" lengthAdjust="spacingAndGlyphs"{attrs}>{}</text>"#,
-                ty + ch * 0.78,
-                xml_escape(&text)
+            x += cells;
+        }
+        flush_text(&mut texts, &mut cur, baseline);
+        flush_block(&mut blocks, &mut block_run, ty);
+        if let Some((c, rx, rw)) = bg_run {
+            rects.push_str(&format!(
+                r#"<rect x="{rx:.1}" y="{ty:.1}" width="{:.1}" height="{ch:.1}" fill="{c}"/>"#,
+                rw + 0.3
             ));
         }
     }
@@ -213,8 +328,8 @@ pub fn buffer_to_svg(buf: &Buffer) -> String {
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0}" height="{h:.0}" viewBox="0 0 {w:.0} {h:.0}">
 <rect width="100%" height="100%" rx="10" fill="{DEFAULT_BG}"/>
 <circle cx="20" cy="15" r="6" fill="#f38ba8"/><circle cx="40" cy="15" r="6" fill="#f9e2af"/><circle cx="60" cy="15" r="6" fill="#a6e3a1"/>
-<g>{bg_rects}</g>
-<g font-family="JetBrains Mono, Fira Code, SF Mono, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">{texts}</g>
+<g shape-rendering="crispEdges">{rects}{blocks}</g>
+<g font-family="JetBrains Mono, Fira Code, SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="14">{texts}</g>
 </svg>
 "##
     )

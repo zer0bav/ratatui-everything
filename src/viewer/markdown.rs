@@ -164,7 +164,7 @@ pub fn render_markdown(src: &str, width: usize) -> Doc {
                 }
                 Tag::Image { dest_url, .. } => {
                     doc.images.push(dest_url.to_string());
-                    spans.push(Span::styled("🖼 ", theme::muted()));
+                    spans.push(Span::styled("[img] ", theme::muted()));
                     styles.push(theme::muted().add_modifier(Modifier::ITALIC));
                 }
                 Tag::Table(align) => {
@@ -310,9 +310,9 @@ pub fn render_markdown(src: &str, width: usize) -> Doc {
             }
             Event::TaskListMarker(done) => {
                 spans.push(if done {
-                    Span::styled("☑ ", Style::new().fg(theme::GOOD))
+                    Span::styled("✓ ", Style::new().fg(theme::GOOD))
                 } else {
-                    Span::styled("☐ ", theme::muted())
+                    Span::styled("○ ", theme::muted())
                 });
             }
             Event::Html(h) | Event::InlineHtml(h) => {
