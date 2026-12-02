@@ -6,6 +6,8 @@ rust-version = "1.88"
 description = "Open anything as a TUI: JSON, CSV, ELF/PE, images, markdown, code, logs, dirs. One command. Plus an MCP server so AI agents can use it too."
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/zer0bav/ratatui-everything"
+exclude = ["docs/*.svg", "examples/src", ".github"]
 keywords = ["tui", "ratatui", "viewer", "reverse-engineering", "mcp"]
 categories = ["command-line-utilities", "visualization"]
 
