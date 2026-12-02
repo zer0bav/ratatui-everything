@@ -9,9 +9,21 @@ readme = "README.md"
 keywords = ["tui", "ratatui", "viewer", "reverse-engineering", "mcp"]
 categories = ["command-line-utilities", "visualization"]
 
+[lib]
+name = "ratatui_everything"
+path = "src/lib.rs"
+
 [[bin]]
 name = "rte"
 path = "src/main.rs"
+
+[[bench]]
+name = "data"
+harness = false
+
+[[bench]]
+name = "binary"
+harness = false
 
 [dependencies]
 ratatui = "0.30"
@@ -32,6 +44,9 @@ memmap2 = "0.9"
 unicode-width = "0.2"
 memchr = "2"
 rustc-demangle = "0.1"
+
+[dev-dependencies]
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 
 [profile.release]
 lto = "thin"

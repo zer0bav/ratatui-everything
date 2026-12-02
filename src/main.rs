@@ -1,14 +1,6 @@
 //! rte — ratatui-everything: open anything as a TUI.
 
-mod analysis;
-mod app;
-mod detect;
-mod mcp;
-mod snapshot;
-mod source;
-mod theme;
-mod viewer;
-mod widgets;
+use ratatui_everything::{app, detect, mcp, snapshot, source, viewer};
 
 use std::io::IsTerminal;
 
