@@ -69,7 +69,7 @@ fn entropy_style(e: f64) -> Style {
 }
 
 /// Entropy of `n` equal chunks of the file, scaled ×100 for the sparkline.
-fn entropy_profile(data: &[u8], n: usize) -> Vec<u64> {
+pub fn entropy_profile(data: &[u8], n: usize) -> Vec<u64> {
     if data.is_empty() {
         return Vec::new();
     }

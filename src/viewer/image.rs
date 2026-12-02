@@ -86,7 +86,8 @@ fn dominant_colors(img: &DynamicImage, n: usize) -> Vec<(u8, u8, u8, f32)> {
         total += 1;
     }
     let mut v: Vec<_> = counts.into_iter().collect();
-    v.sort_by_key(|e| std::cmp::Reverse(e.1));
+    // Ties broken by color: HashMap order is random, and snapshots must be deterministic.
+    v.sort_by_key(|e| (std::cmp::Reverse(e.1), e.0));
     v.into_iter()
         .take(n)
         .map(|((r, g, b), c)| {

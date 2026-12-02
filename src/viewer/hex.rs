@@ -43,6 +43,8 @@ fn class_style(b: u8) -> Style {
     }
 }
 
+/// How a byte is shown in the ASCII column (reference for `ascii_str`).
+#[cfg(test)]
 fn ascii_char(b: u8) -> char {
     match b {
         0x00 => '⋄',
@@ -52,6 +54,68 @@ fn ascii_char(b: u8) -> char {
         0x01..=0x1f | 0x7f => '•',
         _ => '×',
     }
+}
+
+/// `"00".."ff"`, so rendering a byte does not allocate.
+static HEX_BYTES: [&str; 256] = {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    static PAIRS: [[u8; 2]; 256] = {
+        let mut t = [[0u8; 2]; 256];
+        let mut i = 0;
+        while i < 256 {
+            t[i] = [DIGITS[i >> 4], DIGITS[i & 15]];
+            i += 1;
+        }
+        t
+    };
+    let mut t = [""; 256];
+    let mut i = 0;
+    while i < 256 {
+        t[i] = match std::str::from_utf8(&PAIRS[i]) {
+            Ok(s) => s,
+            Err(_) => panic!("hex digits are ASCII"),
+        };
+        i += 1;
+    }
+    t
+};
+
+/// `ascii_char(b)` as a static string, for the same reason.
+fn ascii_str(b: u8) -> &'static str {
+    match b {
+        0x00 => "⋄",
+        0x21..=0x7e => &PRINTABLE_ASCII[b as usize - 0x20..b as usize - 0x1f],
+        0x20 => " ",
+        b'\t' | b'\n' | b'\r' => "_",
+        0x01..=0x1f | 0x7f => "•",
+        _ => "×",
+    }
+}
+
+const PRINTABLE_ASCII: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+
+/// For each byte of `data[start..end]`, whether it lies inside an occurrence of `needle`
+/// (occurrences may overlap and may start before `start` or end after `end`).
+fn match_mask(data: &[u8], needle: &[u8], start: usize, end: usize) -> Vec<bool> {
+    let mut mask = vec![false; end.saturating_sub(start)];
+    let nl = needle.len();
+    if nl == 0 || start >= end {
+        return mask;
+    }
+    let from = start.saturating_sub(nl - 1);
+    let hay = &data[from..(end + nl - 1).min(data.len())];
+    let finder = memchr::memmem::Finder::new(needle);
+    let mut at = 0;
+    // Every occurrence, overlapping ones included: resume one byte after each hit.
+    while let Some(i) = finder.find(&hay[at..]) {
+        let s = from + at + i;
+        let (a, b) = (s.max(start), (s + nl).min(end));
+        if a < b {
+            mask[a - start..b - start].fill(true);
+        }
+        at += i + 1;
+    }
+    mask
 }
 
 /// Parse `0x1f`, `1f h`, `$1f` as hex; plain digits as decimal; `+n`/`-n` relative.
@@ -92,40 +156,43 @@ pub fn parse_needle(s: &str) -> Vec<u8> {
     s.as_bytes().to_vec()
 }
 
+/// Find `needle` starting at `from` (inclusive) in the given direction, wrapping around once.
 pub fn find(data: &[u8], needle: &[u8], from: usize, forward: bool) -> Option<usize> {
-    if needle.is_empty() || needle.len() > data.len() {
+    use memchr::memmem;
+    let nl = needle.len();
+    if nl == 0 || nl > data.len() {
         return None;
     }
-    let last = data.len() - needle.len();
+    let last = data.len() - nl;
     if forward {
+        // First match at >= start, else the first one before it.
         let start = from.min(last + 1);
-        (start..=last)
-            .find(|&i| &data[i..i + needle.len()] == needle)
-            .or_else(|| (0..start.min(last + 1)).find(|&i| &data[i..i + needle.len()] == needle))
+        memmem::find(&data[start..], needle)
+            .map(|i| start + i)
+            .or_else(|| memmem::find(&data[..(start + nl - 1).min(data.len())], needle))
     } else {
+        // Last match at <= start, else the last one after it.
         let start = from.min(last);
-        (0..=start)
-            .rev()
-            .find(|&i| &data[i..i + needle.len()] == needle)
-            .or_else(|| {
-                (start..=last)
-                    .rev()
-                    .find(|&i| &data[i..i + needle.len()] == needle)
-            })
+        memmem::rfind(&data[..start + nl], needle)
+            .or_else(|| memmem::rfind(&data[start..], needle).map(|i| start + i))
     }
 }
 
 /// Classic `hexdump -C` style text, used by the MCP server.
 pub fn hexdump(data: &[u8], offset: usize, len: usize) -> String {
+    use std::fmt::Write;
     let end = (offset + len).min(data.len());
-    let mut out = String::new();
     let mut o = offset.min(end);
+    let mut out = String::with_capacity((end - o).div_ceil(16) * 78);
     while o < end {
         let chunk = &data[o..(o + 16).min(end)];
-        out.push_str(&format!("{o:08x}  "));
+        let _ = write!(out, "{o:08x}  ");
         for i in 0..16 {
             match chunk.get(i) {
-                Some(b) => out.push_str(&format!("{b:02x} ")),
+                Some(&b) => {
+                    out.push_str(HEX_BYTES[b as usize]);
+                    out.push(' ');
+                }
                 None => out.push_str("   "),
             }
             if i == 7 {
@@ -298,14 +365,13 @@ impl HexViewer {
             .top_row
             .min(total_rows.saturating_sub(self.rows.min(total_rows)));
 
-        let nl = self.needle.len();
-        let match_at = |i: usize| -> bool {
-            nl > 0
-                && (i.saturating_sub(nl - 1)..=i)
-                    .any(|s| s + nl <= len && self.data[s..s + nl] == self.needle[..])
-        };
+        // Bytes covered by a search match, for the visible window only.
+        let last_row = (self.top_row + self.rows).min(total_rows);
+        let win_start = (self.top_row * bpr).min(len);
+        let win_end = (last_row * bpr).min(len);
+        let matched = match_mask(&self.data, &self.needle, win_start, win_end);
         let mut lines = Vec::with_capacity(self.rows);
-        for r in self.top_row..(self.top_row + self.rows).min(total_rows) {
+        for r in self.top_row..last_row {
             let start = r * bpr;
             let end = (start + bpr).min(len);
             let mut spans = vec![
@@ -323,12 +389,12 @@ impl HexViewer {
                     let mut st = class_style(b);
                     if pos == self.cursor {
                         st = st.add_modifier(Modifier::REVERSED | Modifier::BOLD);
-                    } else if match_at(pos) {
+                    } else if matched[pos - win_start] {
                         st = theme::matched();
                     }
-                    spans.push(Span::styled(format!("{b:02x}"), st));
+                    spans.push(Span::styled(HEX_BYTES[b as usize], st));
                     spans.push(Span::raw(" "));
-                    ascii.push(Span::styled(ascii_char(b).to_string(), st));
+                    ascii.push(Span::styled(ascii_str(b), st));
                 } else {
                     spans.push(Span::raw("   "));
                     ascii.push(Span::raw(" "));
@@ -467,6 +533,81 @@ mod tests {
         assert_eq!(parse_offset("100", 0), Some(100));
         assert_eq!(parse_offset("+0x10", 4), Some(20));
         assert_eq!(parse_offset("-5", 4), Some(0));
+    }
+
+    /// The original scan, kept as the reference for `find`.
+    fn find_reference(data: &[u8], needle: &[u8], from: usize, forward: bool) -> Option<usize> {
+        if needle.is_empty() || needle.len() > data.len() {
+            return None;
+        }
+        let last = data.len() - needle.len();
+        let at = |i: usize| &data[i..i + needle.len()] == needle;
+        if forward {
+            let start = from.min(last + 1);
+            (start..=last)
+                .find(|&i| at(i))
+                .or_else(|| (0..start.min(last + 1)).find(|&i| at(i)))
+        } else {
+            let start = from.min(last);
+            (0..=start)
+                .rev()
+                .find(|&i| at(i))
+                .or_else(|| (start..=last).rev().find(|&i| at(i)))
+        }
+    }
+
+    #[test]
+    fn find_matches_reference() {
+        let data = b"aabaabaaabbabaaaabab\x00\x00ab";
+        for n in [
+            &b"a"[..],
+            b"ab",
+            b"aab",
+            b"ba",
+            b"aaab",
+            b"x",
+            b"",
+            b"\x00ab",
+        ] {
+            for from in 0..data.len() + 3 {
+                for fwd in [true, false] {
+                    assert_eq!(
+                        find(data, n, from, fwd),
+                        find_reference(data, n, from, fwd),
+                        "{n:?} from {from} fwd {fwd}"
+                    );
+                }
+            }
+        }
+        assert_eq!(find(b"ab", b"abc", 0, true), None);
+    }
+
+    #[test]
+    fn match_mask_matches_per_byte_scan() {
+        let data = b"xaaaxaaxaaaaay";
+        for needle in [&b"aa"[..], b"aaa", b"a", b"xa", b"", b"q"] {
+            let nl = needle.len();
+            for start in 0..data.len() {
+                for end in start..=data.len() {
+                    let want: Vec<bool> = (start..end)
+                        .map(|i| {
+                            nl > 0
+                                && (i.saturating_sub(nl - 1)..=i)
+                                    .any(|s| s + nl <= data.len() && &data[s..s + nl] == needle)
+                        })
+                        .collect();
+                    assert_eq!(match_mask(data, needle, start, end), want);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn static_tables() {
+        for b in 0..=255u8 {
+            assert_eq!(HEX_BYTES[b as usize], format!("{b:02x}"));
+            assert_eq!(ascii_str(b), ascii_char(b).to_string());
+        }
     }
 
     #[test]

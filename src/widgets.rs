@@ -558,10 +558,7 @@ pub fn entropy(data: &[u8]) -> f64 {
     if data.is_empty() {
         return 0.0;
     }
-    let mut counts = [0u64; 256];
-    for &b in data {
-        counts[b as usize] += 1;
-    }
+    let counts = byte_histogram(data);
     let n = data.len() as f64;
     counts
         .iter()
@@ -571,6 +568,61 @@ pub fn entropy(data: &[u8]) -> f64 {
             -p * p.log2()
         })
         .sum()
+}
+
+/// Count of each byte value. Four interleaved tables avoid the store-to-load stall a single
+/// table hits on runs of the same byte (zero padding, which binaries are full of).
+fn byte_histogram(data: &[u8]) -> [u64; 256] {
+    let mut c = [[0u32; 256]; 4];
+    let mut total = [0u64; 256];
+    // u32 counters are faster to clear and add; flush them before they could overflow.
+    for block in data.chunks(1 << 30) {
+        let (quads, rest) = block.as_chunks::<4>();
+        for q in quads {
+            c[0][q[0] as usize] += 1;
+            c[1][q[1] as usize] += 1;
+            c[2][q[2] as usize] += 1;
+            c[3][q[3] as usize] += 1;
+        }
+        for &b in rest {
+            c[0][b as usize] += 1;
+        }
+        for (i, t) in total.iter_mut().enumerate() {
+            *t += (c[0][i] + c[1][i] + c[2][i] + c[3][i]) as u64;
+        }
+        c = [[0u32; 256]; 4];
+    }
+    total
+}
+
+#[cfg(test)]
+mod entropy_tests {
+    use super::*;
+
+    #[test]
+    fn histogram_matches_naive() {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut data: Vec<u8> = (0..10_007)
+            .map(|i| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                if i % 3 == 0 { 0 } else { x as u8 }
+            })
+            .collect();
+        data.extend([7u8; 4099]);
+        for len in [0, 1, 3, 4, 5, 255, data.len()] {
+            let d = &data[..len];
+            let mut naive = [0u64; 256];
+            for &b in d {
+                naive[b as usize] += 1;
+            }
+            assert_eq!(byte_histogram(d), naive);
+        }
+        assert_eq!(entropy(&[]), 0.0);
+        assert_eq!(entropy(&[5; 100]), 0.0);
+        assert!((entropy(&(0..=255).collect::<Vec<u8>>()) - 8.0).abs() < 1e-12);
+    }
 }
 
 /// Center a popup of the given percentage inside `area`.

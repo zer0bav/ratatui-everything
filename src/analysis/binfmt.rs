@@ -967,6 +967,48 @@ const PACKERS: &[(&str, &str)] = &[
     (".yP", "Y0da"),
 ];
 
+/// For each group of byte-reversed signatures, whether any of them occurs in `hay`.
+///
+/// One pass over `hay` in cache-sized blocks (overlapping by the longest signature) runs
+/// every still-unmatched finder on a block while it is hot, instead of streaming the whole
+/// (up to 96 MiB) input from memory once per signature. Empty groups are never searched.
+fn find_signature_groups(hay: &[u8], groups: &[&[&[u8]]]) -> Vec<bool> {
+    use memchr::memmem::Finder;
+    const BLOCK: usize = 256 << 10;
+    let mut found = vec![false; groups.len()];
+    let mut pending: Vec<(usize, Vec<Finder<'static>>)> = groups
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| !g.is_empty())
+        .map(|(i, g)| {
+            let finders = g
+                .iter()
+                .map(|rev| {
+                    let n: Vec<u8> = std::hint::black_box(*rev).iter().rev().copied().collect();
+                    Finder::new(&n).into_owned()
+                })
+                .collect();
+            (i, finders)
+        })
+        .collect();
+    let longest = groups
+        .iter()
+        .flat_map(|g| g.iter().map(|s| s.len()))
+        .max()
+        .unwrap_or(1);
+    let mut start = 0;
+    while start < hay.len() && !pending.is_empty() {
+        let block = &hay[start..(start + BLOCK + longest - 1).min(hay.len())];
+        pending.retain(|(i, finders)| {
+            let hit = finders.iter().any(|f| f.find(block).is_some());
+            found[*i] |= hit;
+            !hit
+        });
+        start += BLOCK;
+    }
+    found
+}
+
 fn common_findings(info: &mut BinInfo, data: &[u8]) {
     // Capabilities from imports.
     let names: Vec<String> = info
@@ -1039,68 +1081,61 @@ fn common_findings(info: &mut BinInfo, data: &[u8]) {
     }
     // Toolchain hints. Signatures are stored byte-reversed (and un-reversed behind
     // `black_box`) so that rte's own binary does not contain them and match itself.
-    let scan = &data[..data.len().min(96 << 20)];
-    let has = |rev: &[u8]| {
-        let n: Vec<u8> = std::hint::black_box(rev).iter().rev().copied().collect();
-        memchr::memmem::find(scan, &n).is_some()
-    };
-    let any = |sigs: &[&[u8]]| sigs.iter().any(|s| has(s));
-    let mut tc: Vec<&str> = Vec::new();
     let go_section = info
         .sections
         .iter()
         .any(|s| s.name.contains("gopclntab") || s.name.contains("go.buildinfo"));
-    // "Go build ID:", "\xff Go buildinf:"
-    if go_section || any(&[b":DI dliub oG", b":fnidliub oG \xff"]) {
-        tc.push("Go");
-    }
     let rust_syms = info
         .symbols
         .iter()
         .any(|s| s.name.starts_with("_ZN") && s.name.contains("17h"));
-    // "/rustc/", "rust_begin_unwind", "library/core/src/", "library/std/src/"
-    if rust_syms
-        || any(&[
-            b"/ctsur/",
-            b"dniwnu_nigeb_tsur",
-            b"/crs/eroc/yrarbil",
-            b"/crs/dts/yrarbil",
-        ])
-    {
-        tc.push("Rust");
-    }
-    // "GCC: ("
-    if has(b"( :CCG") {
-        tc.push("GCC");
-    }
-    // "clang version"
-    if has(b"noisrev gnalc") {
-        tc.push("Clang");
-    }
-    // "_MEIPASS", PyInstaller archive cookie "MEI\x0c\x0b\x0a\x0b\x0e"
-    if any(&[b"SSAPIEM_", b"\x0e\x0b\x0a\x0b\x0cIEM"]) {
-        tc.push("PyInstaller");
-    }
-    // "NUITKA_ONEFILE", "__nuitka"
-    if any(&[b"ELIFENO_AKTIUN", b"aktiun__"]) {
-        tc.push("Nuitka");
-    }
-    // "Embarcadero", "Borland"
-    if any(&[b"oredacrabmE", b"dnalroB"]) {
-        tc.push("Delphi / C++Builder");
-    }
-    // "AU3!EA06"
-    if has(b"60AE!3UA") {
-        tc.push("AutoIt");
-    }
-    // "electron.asar"
-    if has(b"rasa.nortcele") {
-        tc.push("Electron");
-    }
-    // "Mingw-w64 runtime", "__mingw_"
-    if any(&[b"emitnur 46w-wgniM", b"_wgnim__"]) {
-        tc.push("MinGW");
-    }
+    // (toolchain, already known from sections/symbols, any of these signatures)
+    let groups: [(&str, bool, &[&[u8]]); 10] = [
+        // "Go build ID:", "\xff Go buildinf:"
+        ("Go", go_section, &[b":DI dliub oG", b":fnidliub oG \xff"]),
+        // "/rustc/", "rust_begin_unwind", "library/core/src/", "library/std/src/"
+        (
+            "Rust",
+            rust_syms,
+            &[
+                b"/ctsur/",
+                b"dniwnu_nigeb_tsur",
+                b"/crs/eroc/yrarbil",
+                b"/crs/dts/yrarbil",
+            ],
+        ),
+        // "GCC: ("
+        ("GCC", false, &[b"( :CCG"]),
+        // "clang version"
+        ("Clang", false, &[b"noisrev gnalc"]),
+        // "_MEIPASS", PyInstaller archive cookie "MEI\x0c\x0b\x0a\x0b\x0e"
+        (
+            "PyInstaller",
+            false,
+            &[b"SSAPIEM_", b"\x0e\x0b\x0a\x0b\x0cIEM"],
+        ),
+        // "NUITKA_ONEFILE", "__nuitka"
+        ("Nuitka", false, &[b"ELIFENO_AKTIUN", b"aktiun__"]),
+        // "Embarcadero", "Borland"
+        ("Delphi / C++Builder", false, &[b"oredacrabmE", b"dnalroB"]),
+        // "AU3!EA06"
+        ("AutoIt", false, &[b"60AE!3UA"]),
+        // "electron.asar"
+        ("Electron", false, &[b"rasa.nortcele"]),
+        // "Mingw-w64 runtime", "__mingw_"
+        ("MinGW", false, &[b"emitnur 46w-wgniM", b"_wgnim__"]),
+    ];
+    let pending: Vec<&[&[u8]]> = groups
+        .iter()
+        .map(|&(_, known, sigs)| if known { &[][..] } else { sigs })
+        .collect();
+    let found = find_signature_groups(&data[..data.len().min(96 << 20)], &pending);
+    let tc: Vec<&str> = groups
+        .iter()
+        .zip(found)
+        .filter(|&(&(_, known, _), f)| known || f)
+        .map(|(&(name, _, _), _)| name)
+        .collect();
     for t in tc {
         if !info.toolchain.iter().any(|x| x == t) {
             info.toolchain.push(t.into());
@@ -1122,6 +1157,22 @@ mod tests {
         assert_eq!(normalize("RegSetValueExA"), "RegSetValueEx");
         assert_eq!(normalize("ShowWindow"), "ShowWindow");
         assert_eq!(normalize("socket"), "socket");
+    }
+
+    #[test]
+    fn signature_groups_across_blocks() {
+        // Signatures are given byte-reversed, like the real table.
+        let mut hay = vec![0u8; (256 << 10) * 3 + 77];
+        let at = (256 << 10) - 3; // straddles the first block boundary
+        hay[at..at + 6].copy_from_slice(b"needle");
+        let end = hay.len() - 4;
+        hay[end..].copy_from_slice(b"tail");
+        let groups: [&[&[u8]]; 4] = [&[b"eldeen"], &[b"xxx", b"liat"], &[], &[b"absent"]];
+        assert_eq!(
+            find_signature_groups(&hay, &groups),
+            vec![true, true, false, false]
+        );
+        assert_eq!(find_signature_groups(&[], &groups), vec![false; 4]);
     }
 
     #[test]

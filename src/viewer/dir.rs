@@ -3,7 +3,7 @@
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
 use ratatui::Frame;
@@ -49,11 +49,21 @@ pub struct DirViewer {
     filter: String,
     show_preview: bool,
     preview: Option<(PathBuf, Preview)>,
+    /// A large file waiting for the selection to settle before it is previewed.
+    pending: Option<(PathBuf, Instant)>,
+    /// `None`: build every preview immediately (headless). `Some(d)`: files above
+    /// `PREVIEW_INSTANT_LIMIT` are previewed only once selected for `d`, so holding `j` over
+    /// big files does not open (read, parse, analyze) each one on the way.
+    preview_delay: Option<Duration>,
 }
 
 type Preview = Result<Box<dyn Viewer>, String>;
 
 const PREVIEW_LIMIT: u64 = 64 << 20;
+/// Files up to this size are previewed as soon as they are selected.
+const PREVIEW_INSTANT_LIMIT: u64 = 1 << 20;
+/// How long a larger file must stay selected before it is previewed (interactive only).
+const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(150);
 
 fn entry_style(e: &Entry) -> Style {
     if e.is_dir {
@@ -109,6 +119,17 @@ pub fn quick_kind(path: &Path) -> Option<Kind> {
     Some(detect::detect(Some(&name), &buf))
 }
 
+fn build_preview(path: &Path, size: u64) -> Preview {
+    if size > PREVIEW_LIMIT {
+        Err(format!(
+            "{} — too large to preview, press ⏎ to open",
+            human_size(size)
+        ))
+    } else {
+        open_path(path, None).map_err(|err| format!("{err:#}"))
+    }
+}
+
 impl DirViewer {
     pub fn new(path: &Path) -> Result<Self> {
         let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -124,6 +145,8 @@ impl DirViewer {
             filter: String::new(),
             show_preview: true,
             preview: None,
+            pending: None,
+            preview_delay: crate::app::is_interactive().then_some(PREVIEW_DEBOUNCE),
         };
         d.load()?;
         Ok(d)
@@ -207,30 +230,63 @@ impl DirViewer {
             self.scroll.sel = p;
         }
         self.preview = None;
+        self.pending = None;
         Action::None
+    }
+
+    /// Debounce previews of large files (see `preview_delay`); `None` builds them at once.
+    /// The interactive UI enables this by default; headless rendering never does.
+    pub fn set_preview_delay(&mut self, delay: Option<Duration>) {
+        self.preview_delay = delay;
+    }
+
+    /// True while a selected large file waits for its (debounced) preview.
+    pub fn preview_pending(&self) -> bool {
+        self.pending.is_some()
     }
 
     fn update_preview(&mut self) {
         let Some(e) = self.selected() else {
             self.preview = None;
+            self.pending = None;
             return;
         };
         if self.preview.as_ref().is_some_and(|(p, _)| *p == e.path) || e.is_dir {
             if e.is_dir {
                 self.preview = None;
+                self.pending = None;
             }
             return;
         }
-        let path = e.path.clone();
-        let v = if e.size > PREVIEW_LIMIT {
-            Err(format!(
-                "{} — too large to preview, press ⏎ to open",
-                human_size(e.size)
-            ))
-        } else {
-            open_path(&path, None).map_err(|err| format!("{err:#}"))
+        let (path, size) = (e.path.clone(), e.size);
+        if self.preview_delay.is_some() && size > PREVIEW_INSTANT_LIMIT && size <= PREVIEW_LIMIT {
+            if self.pending.as_ref().is_none_or(|(p, _)| *p != path) {
+                self.pending = Some((path, Instant::now()));
+                // The old preview belongs to another file; free it now.
+                self.preview = None;
+            }
+            return;
+        }
+        self.pending = None;
+        self.preview = Some((path.clone(), build_preview(&path, size)));
+    }
+
+    /// Build the pending preview once the selection has rested on it long enough.
+    fn settle_preview(&mut self) -> bool {
+        let (Some(delay), Some((path, since))) = (self.preview_delay, &self.pending) else {
+            return false;
         };
-        self.preview = Some((path, v));
+        if since.elapsed() < delay || !self.show_preview {
+            return false;
+        }
+        let path = path.clone();
+        self.pending = None;
+        // A key may have moved the selection since the last frame; render re-arms it then.
+        let Some(size) = self.selected().filter(|e| e.path == path).map(|e| e.size) else {
+            return true;
+        };
+        self.preview = Some((path.clone(), build_preview(&path, size)));
+        true
     }
 
     fn render_dir_preview(&self, f: &mut Frame, area: Rect, path: &Path) {
@@ -297,6 +353,9 @@ impl Viewer for DirViewer {
     }
 
     fn tick(&mut self) -> bool {
+        if self.settle_preview() {
+            return true;
+        }
         match self.preview.as_mut() {
             Some((_, Ok(v))) => v.tick(),
             _ => false,
@@ -369,6 +428,15 @@ impl Viewer for DirViewer {
             let sel_dir = self.selected().filter(|e| e.is_dir).map(|e| e.path.clone());
             if let Some(d) = sel_dir {
                 self.render_dir_preview(f, pa, &d);
+            } else if self.pending.is_some() {
+                let size = self.selected().map(|e| e.size).unwrap_or(0);
+                f.render_widget(
+                    Paragraph::new(Span::styled(
+                        format!("{} — loading preview…", human_size(size)),
+                        theme::muted(),
+                    )),
+                    pa,
+                );
             } else {
                 match self.preview.as_mut() {
                     Some((_, Ok(v))) => {
@@ -555,5 +623,68 @@ impl Viewer for DirViewer {
             "kinds": kinds,
             "entries": entries,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    fn screen(t: &mut Terminal<TestBackend>, v: &mut DirViewer) -> String {
+        t.draw(|f| v.render(f, f.area())).unwrap();
+        crate::snapshot::buffer_to_string(t.backend().buffer(), false)
+    }
+
+    fn key(c: char) -> KeyEvent {
+        KeyEvent::from(KeyCode::Char(c))
+    }
+
+    #[test]
+    fn large_previews_wait_for_the_selection_to_settle() {
+        let dir = std::env::temp_dir().join(format!("rte-dir-preview-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "hello preview\n").unwrap();
+        // Sparse, so it costs no disk (or RAM on a tmpfs) but is over the instant limit.
+        let big = std::fs::File::create(dir.join("b.bin")).unwrap();
+        big.set_len(PREVIEW_INSTANT_LIMIT + 1).unwrap();
+        drop(big);
+
+        let mut t = Terminal::new(TestBackend::new(100, 12)).unwrap();
+        let mut v = DirViewer::new(&dir).unwrap();
+        v.set_preview_delay(Some(Duration::from_millis(40)));
+        // Small file: previewed at once.
+        assert!(screen(&mut t, &mut v).contains("hello preview"));
+        assert!(!v.preview_pending());
+        // Large file: a placeholder until it stays selected for the delay.
+        v.handle_key(key('j'));
+        assert!(screen(&mut t, &mut v).contains("loading preview…"));
+        assert!(v.preview_pending());
+        assert!(!v.tick());
+        // Moving away before it settles: the stale request is dropped, not built.
+        v.handle_key(key('k'));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(v.tick());
+        assert!(v.preview.is_none());
+        assert!(screen(&mut t, &mut v).contains("hello preview"));
+        // Back on the large file and wait it out: the real preview appears.
+        v.handle_key(key('j'));
+        screen(&mut t, &mut v);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(v.tick());
+        assert!(!v.preview_pending());
+        let s = screen(&mut t, &mut v);
+        assert!(!s.contains("loading preview…"), "{s}");
+        assert!(s.contains("preview · ⏎ to open"), "{s}");
+
+        // Headless (no delay): previews are built synchronously, as before.
+        let mut h = DirViewer::new(&dir).unwrap();
+        h.set_preview_delay(None);
+        h.handle_key(key('j'));
+        assert!(screen(&mut t, &mut h).contains("preview · ⏎ to open"));
+        assert!(!h.preview_pending());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
