@@ -835,8 +835,11 @@ mod tests {
         assert_eq!(j.ts_end, 3);
     }
 
+    /// (text, level, level_at, ts_end) of a reformatted JSON line.
+    type Formatted = (String, Level, Option<(usize, usize)>, usize);
+
     /// The previous `serde_json::Value` based formatting of JSON lines.
-    fn reference_json(raw: &str) -> Option<(String, Level, Option<(usize, usize)>, usize)> {
+    fn reference_json(raw: &str) -> Option<Formatted> {
         let Ok(Value::Object(o)) = serde_json::from_str::<Value>(raw) else {
             return None;
         };

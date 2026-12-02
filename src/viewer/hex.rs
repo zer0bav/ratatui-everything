@@ -510,7 +510,7 @@ impl Viewer for HexViewer {
                 "mime": mime,
                 "entropy": (entropy(data) * 1000.0).round() / 1000.0,
                 "head_hexdump": hexdump(head, 0, head.len()),
-                "hint": "use rte_hexdump / rte_strings for more"
+                "hint": "use the hexdump / strings tools for more"
             }),
         )
     }

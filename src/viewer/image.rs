@@ -218,7 +218,7 @@ impl Viewer for ImageViewer {
                 "has_alpha": self.img.color().has_alpha(),
                 "mean_brightness": (bright / 2.55).round(),
                 "dominant_colors": colors,
-                "hint": "rte_render shows the image as halfblock text art"
+                "hint": "the render tool shows the image as halfblock text art"
             }),
         )
     }

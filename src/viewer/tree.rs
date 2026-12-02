@@ -29,12 +29,11 @@ struct FxHasher(u64);
 impl Hasher for FxHasher {
     fn write(&mut self, bytes: &[u8]) {
         const K: u64 = 0x517c_c1b7_2722_0a95;
-        let mut chunks = bytes.chunks_exact(8);
-        for c in &mut chunks {
-            let w = u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
-            self.0 = (self.0.rotate_left(5) ^ w).wrapping_mul(K);
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        for c in chunks {
+            self.0 = (self.0.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(K);
         }
-        for &b in chunks.remainder() {
+        for &b in rest {
             self.0 = (self.0.rotate_left(5) ^ b as u64).wrapping_mul(K);
         }
     }
@@ -796,7 +795,7 @@ impl Viewer for TreeViewer {
                 "max_depth": max_depth(&self.root),
                 "top_level": top,
                 "shape": shape(&self.root, 4),
-                "hint": "use rte_query with a JSON pointer (e.g. /items/0/name) to read values"
+                "hint": "use the query tool with a JSON pointer (e.g. /items/0/name) to read values"
             }),
         )
     }

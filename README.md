@@ -172,7 +172,11 @@ ghostty, iTerm2, foot, Konsole, Windows Terminal...). Set `RTE_GRAPHICS=1` to fo
 cargo build --release
 cargo test
 examples/build-fixtures.sh   # rebuilds the sample ELF/PE (needs clang, lld, llvm-dlltool)
+cargo bench                  # criterion benches; benches/cli.sh for end-to-end hyperfine runs
 ```
+
+Numbers and what was optimized: [docs/BENCHMARKS.md](docs/BENCHMARKS.md). Opening a 165 MB
+`libLLVM.so` takes under a second.
 
 `examples/` has one file of every kind to try: `rte examples`.
 `examples/sample.exe` is a harmless fixture: it imports injection and network APIs so the
