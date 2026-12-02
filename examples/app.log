@@ -1,0 +1,200 @@
+2026-12-02 10:00:00.930 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:00:01.797 INFO  orbital::http: GET /v1/users 200 in 47ms
+2026-12-02 10:00:02.837 WARN  orbital::http: slow query took 1480ms: SELECT * FROM orders
+2026-12-02 10:00:03.364 DEBUG orbital::http: pool: 3 idle, 8 busy
+2026-12-02 10:00:04.265 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:00:05.977 INFO  orbital::http: GET /v1/users 200 in 79ms
+2026-12-02 10:00:06.481 INFO  orbital::http: GET /v1/users 200 in 12ms
+2026-12-02 10:00:07.860 INFO  orbital::http: GET /v1/users 200 in 45ms
+2026-12-02 10:00:08.931 INFO  orbital::http: GET /v1/users 200 in 63ms
+2026-12-02 10:00:09.808 DEBUG orbital::http: pool: 7 idle, 2 busy
+2026-12-02 10:00:10.411 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:00:11.028 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:00:12.485 INFO  orbital::http: GET /v1/users 200 in 77ms
+2026-12-02 10:00:13.134 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:00:14.444 INFO  orbital::http: GET /v1/users 200 in 3ms
+2026-12-02 10:00:15.217 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:00:16.557 INFO  orbital::http: GET /v1/users 200 in 66ms
+2026-12-02 10:00:17.678 DEBUG orbital::http: pool: 0 idle, 5 busy
+2026-12-02 10:00:18.544 WARN  orbital::http: slow query took 1035ms: SELECT * FROM orders
+2026-12-02 10:00:19.795 INFO  orbital::http: GET /v1/users 200 in 69ms
+2026-12-02 10:00:20.144 INFO  orbital::http: GET /v1/users 200 in 79ms
+2026-12-02 10:00:21.698 DEBUG orbital::http: pool: 8 idle, 0 busy
+2026-12-02 10:00:22.904 WARN  orbital::http: slow query took 934ms: SELECT * FROM orders
+2026-12-02 10:00:23.043 WARN  orbital::http: slow query took 1634ms: SELECT * FROM orders
+2026-12-02 10:00:24.028 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:00:25.620 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:00:26.546 WARN  orbital::http: slow query took 2581ms: SELECT * FROM orders
+2026-12-02 10:00:27.897 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:00:28.426 INFO  orbital::http: GET /v1/users 200 in 73ms
+2026-12-02 10:00:29.687 INFO  orbital::http: GET /v1/users 200 in 52ms
+2026-12-02 10:00:30.802 INFO  orbital::http: GET /v1/users 200 in 56ms
+2026-12-02 10:00:31.904 INFO  orbital::http: GET /v1/users 200 in 21ms
+2026-12-02 10:00:32.906 INFO  orbital::http: GET /v1/users 200 in 61ms
+2026-12-02 10:00:33.527 DEBUG orbital::http: pool: 3 idle, 2 busy
+2026-12-02 10:00:34.326 DEBUG orbital::http: pool: 6 idle, 3 busy
+2026-12-02 10:00:35.469 INFO  orbital::http: GET /v1/users 200 in 48ms
+2026-12-02 10:00:36.638 DEBUG orbital::http: pool: 6 idle, 5 busy
+2026-12-02 10:00:37.995 INFO  orbital::http: GET /v1/users 200 in 67ms
+2026-12-02 10:00:38.927 INFO  orbital::http: GET /v1/users 200 in 12ms
+2026-12-02 10:00:39.869 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:00:40.941 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:00:41.285 WARN  orbital::http: slow query took 866ms: SELECT * FROM orders
+2026-12-02 10:00:42.960 INFO  orbital::http: GET /v1/users 200 in 25ms
+2026-12-02 10:00:43.876 INFO  orbital::http: GET /v1/users 200 in 13ms
+2026-12-02 10:00:44.011 INFO  orbital::http: GET /v1/users 200 in 10ms
+2026-12-02 10:00:45.044 INFO  orbital::http: GET /v1/users 200 in 72ms
+2026-12-02 10:00:46.051 WARN  orbital::http: slow query took 1572ms: SELECT * FROM orders
+2026-12-02 10:00:47.777 INFO  orbital::http: GET /v1/users 200 in 27ms
+2026-12-02 10:00:48.277 INFO  orbital::http: GET /v1/users 200 in 39ms
+2026-12-02 10:00:49.018 INFO  orbital::http: GET /v1/users 200 in 4ms
+2026-12-02 10:00:50.486 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:00:51.559 INFO  orbital::http: GET /v1/users 200 in 59ms
+2026-12-02 10:00:52.235 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:00:53.055 INFO  orbital::http: GET /v1/users 200 in 27ms
+2026-12-02 10:00:54.441 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:00:55.686 INFO  orbital::http: GET /v1/users 200 in 9ms
+2026-12-02 10:00:56.470 INFO  orbital::http: GET /v1/users 200 in 78ms
+2026-12-02 10:00:57.269 INFO  orbital::http: GET /v1/users 200 in 22ms
+2026-12-02 10:00:58.035 INFO  orbital::http: GET /v1/users 200 in 44ms
+2026-12-02 10:00:59.343 INFO  orbital::http: GET /v1/users 200 in 29ms
+2026-12-02 10:01:00.671 DEBUG orbital::http: pool: 7 idle, 4 busy
+2026-12-02 10:01:01.270 INFO  orbital::http: GET /v1/users 200 in 33ms
+2026-12-02 10:01:02.042 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:01:03.086 DEBUG orbital::http: pool: 4 idle, 4 busy
+2026-12-02 10:01:04.737 WARN  orbital::http: slow query took 1835ms: SELECT * FROM orders
+2026-12-02 10:01:05.844 DEBUG orbital::http: pool: 4 idle, 2 busy
+2026-12-02 10:01:06.931 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:01:07.031 WARN  orbital::http: slow query took 848ms: SELECT * FROM orders
+2026-12-02 10:01:08.855 INFO  orbital::http: GET /v1/users 200 in 19ms
+2026-12-02 10:01:09.697 DEBUG orbital::http: pool: 0 idle, 0 busy
+2026-12-02 10:01:10.816 INFO  orbital::http: GET /v1/users 200 in 64ms
+2026-12-02 10:01:11.067 INFO  orbital::http: GET /v1/users 200 in 66ms
+2026-12-02 10:01:12.240 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:01:13.865 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:01:14.631 DEBUG orbital::http: pool: 7 idle, 4 busy
+2026-12-02 10:01:15.260 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:01:16.062 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:01:17.297 DEBUG orbital::http: pool: 1 idle, 3 busy
+2026-12-02 10:01:18.477 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:01:19.087 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:01:20.839 DEBUG orbital::http: pool: 4 idle, 7 busy
+2026-12-02 10:01:21.938 WARN  orbital::http: slow query took 1359ms: SELECT * FROM orders
+2026-12-02 10:01:22.268 INFO  orbital::http: GET /v1/users 200 in 11ms
+2026-12-02 10:01:23.720 INFO  orbital::http: GET /v1/users 200 in 18ms
+2026-12-02 10:01:24.025 INFO  orbital::http: GET /v1/users 200 in 31ms
+2026-12-02 10:01:25.309 INFO  orbital::http: GET /v1/users 200 in 2ms
+2026-12-02 10:01:26.323 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:01:27.859 INFO  orbital::http: GET /v1/users 200 in 44ms
+2026-12-02 10:01:28.259 DEBUG orbital::http: pool: 3 idle, 0 busy
+2026-12-02 10:01:29.078 INFO  orbital::http: GET /v1/users 200 in 10ms
+2026-12-02 10:01:30.104 INFO  orbital::http: GET /v1/users 200 in 56ms
+2026-12-02 10:01:31.446 INFO  orbital::http: GET /v1/users 200 in 38ms
+2026-12-02 10:01:32.905 WARN  orbital::http: slow query took 2252ms: SELECT * FROM orders
+2026-12-02 10:01:33.736 INFO  orbital::http: GET /v1/users 200 in 53ms
+2026-12-02 10:01:34.659 INFO  orbital::http: GET /v1/users 200 in 8ms
+2026-12-02 10:01:35.130 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:01:36.304 INFO  orbital::http: GET /v1/users 200 in 62ms
+2026-12-02 10:01:37.494 INFO  orbital::http: GET /v1/users 200 in 35ms
+2026-12-02 10:01:38.076 WARN  orbital::http: slow query took 1162ms: SELECT * FROM orders
+2026-12-02 10:01:39.463 INFO  orbital::http: GET /v1/users 200 in 66ms
+2026-12-02 10:01:40.197 INFO  orbital::http: GET /v1/users 200 in 59ms
+2026-12-02 10:01:41.093 INFO  orbital::http: GET /v1/users 200 in 13ms
+2026-12-02 10:01:42.206 INFO  orbital::http: GET /v1/users 200 in 32ms
+2026-12-02 10:01:43.215 INFO  orbital::http: GET /v1/users 200 in 54ms
+2026-12-02 10:01:44.284 DEBUG orbital::http: pool: 5 idle, 0 busy
+2026-12-02 10:01:45.644 WARN  orbital::http: slow query took 2667ms: SELECT * FROM orders
+2026-12-02 10:01:46.393 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:01:47.130 DEBUG orbital::http: pool: 6 idle, 4 busy
+2026-12-02 10:01:48.074 INFO  orbital::http: GET /v1/users 200 in 56ms
+2026-12-02 10:01:49.801 DEBUG orbital::http: pool: 7 idle, 7 busy
+2026-12-02 10:01:50.995 INFO  orbital::http: GET /v1/users 200 in 30ms
+2026-12-02 10:01:51.795 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:01:52.941 INFO  orbital::http: GET /v1/users 200 in 2ms
+2026-12-02 10:01:53.651 INFO  orbital::http: GET /v1/users 200 in 40ms
+2026-12-02 10:01:54.537 DEBUG orbital::http: pool: 1 idle, 1 busy
+2026-12-02 10:01:55.809 WARN  orbital::http: slow query took 1415ms: SELECT * FROM orders
+2026-12-02 10:01:56.471 WARN  orbital::http: slow query took 1735ms: SELECT * FROM orders
+2026-12-02 10:01:57.240 INFO  orbital::http: GET /v1/users 200 in 42ms
+2026-12-02 10:01:58.056 WARN  orbital::http: slow query took 1759ms: SELECT * FROM orders
+2026-12-02 10:01:59.263 INFO  orbital::http: GET /v1/users 200 in 26ms
+2026-12-02 10:02:00.034 INFO  orbital::http: GET /v1/users 200 in 56ms
+2026-12-02 10:02:01.202 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:02:02.507 INFO  orbital::http: GET /v1/users 200 in 39ms
+2026-12-02 10:02:03.226 INFO  orbital::http: GET /v1/users 200 in 41ms
+2026-12-02 10:02:04.191 INFO  orbital::http: GET /v1/users 200 in 39ms
+2026-12-02 10:02:05.149 INFO  orbital::http: GET /v1/users 200 in 64ms
+2026-12-02 10:02:06.145 DEBUG orbital::http: pool: 3 idle, 0 busy
+2026-12-02 10:02:07.460 DEBUG orbital::http: pool: 0 idle, 2 busy
+2026-12-02 10:02:08.337 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:02:09.319 INFO  orbital::http: GET /v1/users 200 in 25ms
+2026-12-02 10:02:10.173 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:02:11.359 INFO  orbital::http: GET /v1/users 200 in 2ms
+2026-12-02 10:02:12.365 DEBUG orbital::http: pool: 8 idle, 3 busy
+2026-12-02 10:02:13.722 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:02:14.197 DEBUG orbital::http: pool: 5 idle, 8 busy
+2026-12-02 10:02:15.253 INFO  orbital::http: GET /v1/users 200 in 48ms
+2026-12-02 10:02:16.475 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:02:17.920 INFO  orbital::http: GET /v1/users 200 in 9ms
+2026-12-02 10:02:18.980 WARN  orbital::http: slow query took 1872ms: SELECT * FROM orders
+2026-12-02 10:02:19.304 WARN  orbital::http: slow query took 1628ms: SELECT * FROM orders
+2026-12-02 10:02:20.109 INFO  orbital::http: GET /v1/users 200 in 78ms
+2026-12-02 10:02:21.834 DEBUG orbital::http: pool: 6 idle, 4 busy
+2026-12-02 10:02:22.821 DEBUG orbital::http: pool: 7 idle, 2 busy
+2026-12-02 10:02:23.881 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:02:24.202 INFO  orbital::http: GET /v1/users 200 in 60ms
+2026-12-02 10:02:25.665 DEBUG orbital::http: pool: 3 idle, 6 busy
+2026-12-02 10:02:26.164 INFO  orbital::http: GET /v1/users 200 in 63ms
+2026-12-02 10:02:27.213 DEBUG orbital::http: pool: 1 idle, 4 busy
+2026-12-02 10:02:28.239 INFO  orbital::http: GET /v1/users 200 in 55ms
+2026-12-02 10:02:29.867 INFO  orbital::http: GET /v1/users 200 in 55ms
+2026-12-02 10:02:30.580 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:02:31.449 INFO  orbital::http: GET /v1/users 200 in 49ms
+2026-12-02 10:02:32.288 INFO  orbital::http: GET /v1/users 200 in 25ms
+2026-12-02 10:02:33.257 WARN  orbital::http: slow query took 2122ms: SELECT * FROM orders
+2026-12-02 10:02:34.669 INFO  orbital::http: GET /v1/users 200 in 66ms
+2026-12-02 10:02:35.904 DEBUG orbital::http: pool: 1 idle, 0 busy
+2026-12-02 10:02:36.897 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:02:37.614 INFO  orbital::http: GET /v1/users 200 in 31ms
+2026-12-02 10:02:38.524 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:02:39.108 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:02:40.377 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:02:41.039 INFO  orbital::http: GET /v1/users 200 in 20ms
+2026-12-02 10:02:42.694 WARN  orbital::http: slow query took 2175ms: SELECT * FROM orders
+2026-12-02 10:02:43.032 INFO  orbital::http: GET /v1/users 200 in 25ms
+2026-12-02 10:02:44.417 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:02:45.093 INFO  orbital::http: GET /v1/users 200 in 52ms
+2026-12-02 10:02:46.290 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:02:47.763 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:02:48.884 WARN  orbital::http: slow query took 574ms: SELECT * FROM orders
+2026-12-02 10:02:49.208 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:02:50.840 INFO  orbital::http: GET /v1/users 200 in 57ms
+2026-12-02 10:02:51.133 INFO  orbital::http: GET /v1/users 200 in 53ms
+2026-12-02 10:02:52.091 INFO  orbital::http: GET /v1/users 200 in 8ms
+2026-12-02 10:02:53.356 WARN  orbital::http: slow query took 1097ms: SELECT * FROM orders
+2026-12-02 10:02:54.111 INFO  orbital::http: GET /v1/users 200 in 22ms
+2026-12-02 10:02:55.857 DEBUG orbital::http: pool: 3 idle, 4 busy
+2026-12-02 10:02:56.948 INFO  orbital::http: GET /v1/users 200 in 63ms
+2026-12-02 10:02:57.635 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:02:58.578 DEBUG orbital::http: pool: 3 idle, 7 busy
+2026-12-02 10:02:59.392 INFO  orbital::http: GET /v1/users 200 in 7ms
+2026-12-02 10:03:00.042 INFO  orbital::http: GET /v1/users 200 in 17ms
+2026-12-02 10:03:01.613 WARN  orbital::http: slow query took 2096ms: SELECT * FROM orders
+2026-12-02 10:03:02.596 DEBUG orbital::http: pool: 4 idle, 6 busy
+2026-12-02 10:03:03.515 INFO  orbital::http: GET /v1/users 200 in 56ms
+2026-12-02 10:03:04.476 DEBUG orbital::http: pool: 0 idle, 0 busy
+2026-12-02 10:03:05.409 INFO  orbital::http: GET /v1/users 200 in 59ms
+2026-12-02 10:03:06.374 INFO  orbital::http: GET /v1/users 200 in 10ms
+2026-12-02 10:03:07.041 INFO  orbital::http: GET /v1/users 200 in 58ms
+2026-12-02 10:03:08.081 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:03:09.877 INFO  orbital::http: GET /v1/users 200 in 66ms
+2026-12-02 10:03:10.906 INFO  orbital::http: GET /v1/users 200 in 80ms
+2026-12-02 10:03:11.853 DEBUG orbital::http: pool: 2 idle, 3 busy
+2026-12-02 10:03:12.918 INFO  orbital::http: GET /v1/users 200 in 80ms
+2026-12-02 10:03:13.514 WARN  orbital::http: slow query took 1541ms: SELECT * FROM orders
+2026-12-02 10:03:14.326 DEBUG orbital::http: pool: 4 idle, 8 busy
+2026-12-02 10:03:15.165 INFO  orbital::http: GET /v1/users 200 in 6ms
+2026-12-02 10:03:16.811 ERROR orbital::http: upstream auth.internal timed out after 1500ms
+2026-12-02 10:03:17.651 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:03:18.593 TRACE orbital::http: span enter handler=list_users
+2026-12-02 10:03:19.755 ERROR orbital::http: upstream auth.internal timed out after 1500ms

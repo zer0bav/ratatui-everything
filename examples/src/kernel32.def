@@ -1,0 +1,7 @@
+LIBRARY kernel32.dll
+EXPORTS
+VirtualAllocEx
+WriteProcessMemory
+CreateRemoteThread
+IsDebuggerPresent
+ExitProcess

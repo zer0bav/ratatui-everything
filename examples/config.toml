@@ -1,0 +1,19 @@
+[server]
+host = "0.0.0.0"
+port = 8443
+tls = true
+started = 2026-12-02T10:00:00Z
+
+[database]
+url = "postgres://localhost/app"
+pool = { min = 2, max = 16 }
+
+[[upstreams]]
+name = "auth"
+url = "https://auth.internal"
+timeout_ms = 1500
+
+[[upstreams]]
+name = "billing"
+url = "https://billing.internal"
+timeout_ms = 3000

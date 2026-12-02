@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - name: Smoke test snapshots
+        run: |
+          for f in examples/*.json examples/*.csv examples/*.log examples/*.toml examples/*.yaml examples/sample.exe examples/hello.elf examples/logo.png; do
+            cargo run -q -- snapshot "$f" --size 100x20 > /dev/null
+          done

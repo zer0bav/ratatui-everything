@@ -1,0 +1,16 @@
+{
+  "service": "orbital-api",
+  "version": "2.4.1",
+  "healthy": true,
+  "uptime_seconds": 864213,
+  "region": null,
+  "owners": ["platform-team", "sre"],
+  "endpoints": [
+    {"method": "GET", "path": "/v1/users", "p99_ms": 41.2, "auth": {"type": "bearer", "scopes": ["users:read"]}},
+    {"method": "POST", "path": "/v1/users", "p99_ms": 88.9, "auth": {"type": "bearer", "scopes": ["users:write"]}},
+    {"method": "GET", "path": "/v1/health", "p99_ms": 2.1, "auth": null}
+  ],
+  "limits": {"rps": 2500, "burst": 5000, "per_ip": {"rps": 50, "window": "1m"}},
+  "build": {"commit": "9f3c2ab", "rustc": "1.100.1", "features": ["tls", "metrics", "tracing"]},
+  "embedded": "{\"note\": \"this string is JSON too, press Enter on it\", \"depth\": 2}"
+}

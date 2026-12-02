@@ -1,0 +1,13 @@
+id,name,email,role,country,logins,last_seen,active
+1,Ada Lovelace,ada@example.com,admin,UK,1520,2026-11-30,true
+2,Alan Turing,alan@example.com,admin,UK,980,2026-11-28,true
+3,Grace Hopper,grace@example.com,dev,US,2210,2026-12-01,true
+4,Linus Torvalds,linus@example.com,dev,FI,3400,2026-12-02,true
+5,Margaret Hamilton,margaret@example.com,lead,US,1170,2026-11-15,true
+6,Dennis Ritchie,dennis@example.com,dev,US,640,2011-10-12,false
+7,Ken Thompson,ken@example.com,dev,US,720,2026-10-01,true
+8,Barbara Liskov,barbara@example.com,lead,US,450,2026-09-21,true
+9,Edsger Dijkstra,edsger@example.com,reviewer,NL,300,2002-08-06,false
+10,Radia Perlman,radia@example.com,dev,US,860,2026-11-29,true
+11,Ken Iverson,ken.i@example.com,dev,CA,95,2004-10-19,false
+12,Frances Allen,frances@example.com,lead,US,510,2020-08-04,false

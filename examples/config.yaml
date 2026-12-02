@@ -1,0 +1,18 @@
+# Deployment config
+app:
+  name: orbital
+  replicas: 3
+  image: ghcr.io/example/orbital:2.4.1
+  env:
+    RUST_LOG: info
+    DATABASE_URL: postgres://orbital@db:5432/orbital
+resources:
+  limits: {cpu: "2", memory: 1Gi}
+  requests: {cpu: 500m, memory: 256Mi}
+probes:
+  - type: liveness
+    path: /v1/health
+    period: 10s
+  - type: readiness
+    path: /v1/ready
+    period: 5s
