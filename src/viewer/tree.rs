@@ -1,6 +1,8 @@
 //! Collapsible tree for JSON, JSON Lines, YAML and TOML (all normalized to `serde_json::Value`).
 
+use std::borrow::Cow;
 use std::collections::HashSet;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use anyhow::{Context, Result};
 use ratatui::Frame;
@@ -15,12 +17,108 @@ use unicode_width::UnicodeWidthStr;
 use super::{Action, Input, Viewer, base_info, merge};
 use crate::detect::Kind;
 use crate::theme;
-use crate::widgets::{Prompt, PromptEvent, Scroll, ellipsize, osc52_copy};
+use crate::widgets::{LowerFinder, Prompt, PromptEvent, Scroll, ellipsize, osc52_copy};
+
+/// Pointers of expanded containers. Looked up once per container on every rebuild, so it uses
+/// a fast non-cryptographic hash (FxHash) instead of SipHash.
+type PtrSet = HashSet<String, BuildHasherDefault<FxHasher>>;
+
+#[derive(Default)]
+struct FxHasher(u64);
+
+impl Hasher for FxHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        const K: u64 = 0x517c_c1b7_2722_0a95;
+        let mut chunks = bytes.chunks_exact(8);
+        for c in &mut chunks {
+            let w = u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
+            self.0 = (self.0.rotate_left(5) ^ w).wrapping_mul(K);
+        }
+        for &b in chunks.remainder() {
+            self.0 = (self.0.rotate_left(5) ^ b as u64).wrapping_mul(K);
+        }
+    }
+    fn write_u8(&mut self, b: u8) {
+        self.write(&[b]);
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
 
 struct Row {
     ptr: String,
     depth: usize,
-    label: Option<String>,
+    label: Label,
+}
+
+/// How a row is labelled; key text is recovered from the row's pointer when drawn.
+#[derive(Clone, Copy)]
+enum Label {
+    Root,
+    Key,
+    Index(usize),
+}
+
+fn is_container(v: &Value) -> bool {
+    matches!(v, Value::Object(_) | Value::Array(_))
+}
+
+/// Append `/key` (escaped as a JSON pointer segment) to `ptr`.
+fn push_key(ptr: &mut String, k: &str) {
+    ptr.push('/');
+    if k.contains(['~', '/']) {
+        ptr.push_str(&esc(k));
+    } else {
+        ptr.push_str(k);
+    }
+}
+
+/// Append `/i` to `ptr`.
+fn push_index(ptr: &mut String, i: usize) {
+    use std::fmt::Write;
+    let _ = write!(ptr, "/{i}");
+}
+
+/// Append the row of `v` (at `ptr`) and the rows of its open descendants, in display order.
+fn push_rows(
+    v: &Value,
+    ptr: &mut String,
+    depth: usize,
+    label: Label,
+    exp: &PtrSet,
+    rows: &mut Vec<Row>,
+) {
+    rows.push(Row {
+        ptr: ptr.clone(),
+        depth,
+        label,
+    });
+    if is_container(v) && exp.contains(ptr.as_str()) {
+        push_children(v, ptr, depth, exp, rows);
+    }
+}
+
+/// Rows for the children of the open container `v` shown at `depth`.
+fn push_children(v: &Value, ptr: &mut String, depth: usize, exp: &PtrSet, rows: &mut Vec<Row>) {
+    let base = ptr.len();
+    match v {
+        Value::Object(o) => {
+            for (k, c) in o {
+                push_key(ptr, k);
+                push_rows(c, ptr, depth + 1, Label::Key, exp, rows);
+                ptr.truncate(base);
+            }
+        }
+        Value::Array(a) => {
+            for (i, c) in a.iter().enumerate() {
+                push_index(ptr, i);
+                push_rows(c, ptr, depth + 1, Label::Index(i), exp, rows);
+                ptr.truncate(base);
+            }
+        }
+        _ => {}
+    }
 }
 
 pub struct TreeViewer {
@@ -28,7 +126,7 @@ pub struct TreeViewer {
     kind: Kind,
     root: Value,
     size: usize,
-    expanded: HashSet<String>,
+    expanded: PtrSet,
     rows: Vec<Row>,
     scroll: Scroll,
     page: usize,
@@ -220,7 +318,7 @@ impl TreeViewer {
             kind,
             root,
             size,
-            expanded: HashSet::new(),
+            expanded: PtrSet::default(),
             rows: Vec::new(),
             scroll: Scroll::default(),
             page: 10,
@@ -240,89 +338,87 @@ impl TreeViewer {
 
     fn expand_to(&mut self, level: usize) {
         self.expanded.clear();
-        fn go(v: &Value, ptr: String, d: usize, level: usize, out: &mut HashSet<String>) {
+        // Only containers are ever inserted, so leaves are skipped without building a pointer.
+        fn go(v: &Value, ptr: &mut String, d: usize, level: usize, out: &mut PtrSet) {
             if d >= level {
                 return;
             }
+            let base = ptr.len();
             match v {
                 Value::Object(o) => {
-                    for (k, c) in o {
-                        go(c, format!("{ptr}/{}", esc(k)), d + 1, level, out);
+                    if d + 1 < level {
+                        for (k, c) in o.iter().filter(|(_, c)| is_container(c)) {
+                            push_key(ptr, k);
+                            go(c, ptr, d + 1, level, out);
+                            ptr.truncate(base);
+                        }
                     }
-                    out.insert(ptr);
+                    out.insert(ptr.clone());
                 }
                 Value::Array(a) => {
-                    for (i, c) in a.iter().enumerate().take(10_000) {
-                        go(c, format!("{ptr}/{i}"), d + 1, level, out);
+                    if d + 1 < level {
+                        for (i, c) in a.iter().enumerate().take(10_000) {
+                            if is_container(c) {
+                                push_index(ptr, i);
+                                go(c, ptr, d + 1, level, out);
+                                ptr.truncate(base);
+                            }
+                        }
                     }
-                    out.insert(ptr);
+                    out.insert(ptr.clone());
                 }
                 _ => {}
             }
         }
-        go(&self.root, String::new(), 0, level, &mut self.expanded);
+        go(&self.root, &mut String::new(), 0, level, &mut self.expanded);
         self.rebuild();
     }
 
     fn rebuild(&mut self) {
         let sel_ptr = self.rows.get(self.scroll.sel).map(|r| r.ptr.clone());
         let mut rows = Vec::new();
-        fn walk(
-            v: &Value,
-            ptr: String,
-            depth: usize,
-            label: Option<String>,
-            exp: &HashSet<String>,
-            rows: &mut Vec<Row>,
-        ) {
-            let open = exp.contains(&ptr);
-            rows.push(Row {
-                ptr: ptr.clone(),
-                depth,
-                label,
-            });
-            if !open {
-                return;
-            }
-            match v {
-                Value::Object(o) => {
-                    for (k, c) in o {
-                        walk(
-                            c,
-                            format!("{ptr}/{}", esc(k)),
-                            depth + 1,
-                            Some(k.clone()),
-                            exp,
-                            rows,
-                        );
-                    }
-                }
-                Value::Array(a) => {
-                    for (i, c) in a.iter().enumerate() {
-                        walk(
-                            c,
-                            format!("{ptr}/{i}"),
-                            depth + 1,
-                            Some(format!("[{i}]")),
-                            exp,
-                            rows,
-                        );
-                    }
-                }
-                _ => {}
-            }
-        }
-        walk(
+        push_rows(
             &self.root,
-            String::new(),
+            &mut String::new(),
             0,
-            None,
+            Label::Root,
             &self.expanded,
             &mut rows,
         );
         self.rows = rows;
         if let Some(p) = sel_ptr {
             self.select_ptr(&p);
+        }
+        self.scroll.clamp(self.rows.len());
+    }
+
+    /// Open or close the container shown at row `i`, touching only the rows of its subtree.
+    /// Same result as updating `expanded` and calling `rebuild`, without re-walking everything.
+    fn set_open(&mut self, i: usize, open: bool) {
+        let Some(row) = self.rows.get(i) else {
+            return;
+        };
+        let depth = row.depth;
+        let mut ptr = row.ptr.clone();
+        if open {
+            if !self.expanded.insert(ptr.clone()) {
+                return;
+            }
+            let Some(v) = self.root.pointer(&ptr) else {
+                return;
+            };
+            let mut sub = Vec::new();
+            push_children(v, &mut ptr, depth, &self.expanded, &mut sub);
+            self.rows.splice(i + 1..i + 1, sub);
+        } else {
+            if !self.expanded.remove(&ptr) {
+                return;
+            }
+            let end = self.rows[i + 1..]
+                .iter()
+                .position(|r| r.depth <= depth)
+                .map_or(self.rows.len(), |p| i + 1 + p);
+            self.rows.drain(i + 1..end);
         }
         self.scroll.clamp(self.rows.len());
     }
@@ -354,32 +450,54 @@ impl TreeViewer {
         if n.is_empty() {
             return;
         }
-        fn go(v: &Value, ptr: String, key: Option<&str>, n: &str, out: &mut Vec<String>) {
+        // Pointers are built in one reused buffer and only copied for hits.
+        fn go(
+            v: &Value,
+            ptr: &mut String,
+            key: Option<&str>,
+            f: &mut LowerFinder,
+            out: &mut Vec<String>,
+        ) {
             if out.len() >= 10_000 {
                 return;
             }
-            let hit = key.is_some_and(|k| k.to_lowercase().contains(n))
+            let hit = key.is_some_and(|k| f.is_match(k))
                 || match v {
-                    Value::String(s) => s.to_lowercase().contains(n),
-                    Value::Number(x) => x.to_string().contains(n),
-                    Value::Bool(b) => b.to_string() == n,
+                    Value::String(s) => f.is_match(s),
+                    Value::Number(x) => x.to_string().contains(f.needle()),
+                    Value::Bool(b) => b.to_string() == f.needle(),
                     _ => false,
                 };
             if hit {
                 out.push(ptr.clone());
             }
+            let base = ptr.len();
             match v {
-                Value::Object(o) => o
-                    .iter()
-                    .for_each(|(k, c)| go(c, format!("{ptr}/{}", esc(k)), Some(k), n, out)),
-                Value::Array(a) => a
-                    .iter()
-                    .enumerate()
-                    .for_each(|(i, c)| go(c, format!("{ptr}/{i}"), None, n, out)),
+                Value::Object(o) => {
+                    for (k, c) in o {
+                        push_key(ptr, k);
+                        go(c, ptr, Some(k), f, out);
+                        ptr.truncate(base);
+                    }
+                }
+                Value::Array(a) => {
+                    for (i, c) in a.iter().enumerate() {
+                        push_index(ptr, i);
+                        go(c, ptr, None, f, out);
+                        ptr.truncate(base);
+                    }
+                }
                 _ => {}
             }
         }
-        go(&self.root, String::new(), None, &n, &mut self.matches);
+        let mut f = LowerFinder::new(&n);
+        go(
+            &self.root,
+            &mut String::new(),
+            None,
+            &mut f,
+            &mut self.matches,
+        );
     }
 
     fn jump_match(&mut self, delta: isize) -> Action {
@@ -458,7 +576,19 @@ impl Viewer for TreeViewer {
                 },
                 theme::accent(),
             ));
-            match &row.label {
+            let label = match row.label {
+                Label::Root => None,
+                Label::Key => {
+                    let seg = row.ptr.rsplit('/').next().unwrap_or("");
+                    Some(if seg.contains('~') {
+                        Cow::Owned(unesc(seg))
+                    } else {
+                        Cow::Borrowed(seg)
+                    })
+                }
+                Label::Index(i) => Some(Cow::Owned(format!("[{i}]"))),
+            };
+            match label {
                 Some(l) => {
                     let mut st = if l.starts_with('[') {
                         theme::muted()
@@ -468,7 +598,7 @@ impl Viewer for TreeViewer {
                     if !needle.is_empty() && l.to_lowercase().contains(&needle) {
                         st = theme::matched();
                     }
-                    spans.push(Span::styled(l.clone(), st));
+                    spans.push(Span::styled(l, st));
                     spans.push(Span::styled(": ", theme::muted()));
                 }
                 None => spans.push(Span::styled("$ ", theme::muted())),
@@ -544,27 +674,24 @@ impl Viewer for TreeViewer {
             return Action::Unhandled;
         };
         let ptr = row.ptr.clone();
-        let is_container = matches!(v, Value::Object(_) | Value::Array(_));
+        let is_container = is_container(v);
         let open = self.expanded.contains(&ptr);
+        let sel = self.scroll.sel;
         match key.code {
             KeyCode::Char(' ') | KeyCode::Tab => {
                 if is_container {
-                    if open {
-                        self.expanded.remove(&ptr);
-                    } else {
-                        self.expanded.insert(ptr);
-                    }
-                    self.rebuild();
+                    self.set_open(sel, !open);
                 }
             }
             KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => {
                 if is_container {
                     if open {
+                        // Rows are unchanged; step onto the first child.
                         self.scroll.sel += 1;
+                        self.scroll.clamp(self.rows.len());
                     } else {
-                        self.expanded.insert(ptr);
+                        self.set_open(sel, true);
                     }
-                    self.rebuild();
                 } else if let Value::String(s) = v
                     && key.code == KeyCode::Enter
                 {
@@ -585,11 +712,12 @@ impl Viewer for TreeViewer {
             }
             KeyCode::Left | KeyCode::Char('h') => {
                 if is_container && open {
-                    self.expanded.remove(&ptr);
-                    self.rebuild();
+                    self.set_open(sel, false);
                 } else if let Some(p) = parent(&ptr) {
-                    let p = p.to_string();
-                    self.select_ptr(&p);
+                    // The parent row always comes before its children.
+                    if let Some(i) = self.rows[..sel].iter().rposition(|r| r.ptr == p) {
+                        self.scroll.sel = i;
+                    }
                 }
             }
             KeyCode::Char('E') => {
@@ -686,6 +814,46 @@ fn summary(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn snapshot(t: &TreeViewer) -> Vec<(String, usize, String)> {
+        t.rows
+            .iter()
+            .map(|r| {
+                let l = match r.label {
+                    Label::Root => "$".to_string(),
+                    Label::Key => unesc(r.ptr.rsplit('/').next().unwrap_or("")),
+                    Label::Index(i) => format!("[{i}]"),
+                };
+                (r.ptr.clone(), r.depth, l)
+            })
+            .collect()
+    }
+
+    /// Incremental expand/collapse must leave exactly the rows a full rebuild produces.
+    #[test]
+    fn incremental_toggle_matches_rebuild() {
+        let v = json!({
+            "a/b": {"~x": [1, {"deep": [[], {}, [3]]}], "s": "t"},
+            "list": [{"k": 1}, {"k": [2, 3]}, [], "leaf"],
+            "": {"empty key": null},
+            "n": 5
+        });
+        let mut t = TreeViewer::from_value("t", Kind::Json, v, 0);
+        let script = "jj<space>jjl<space>h<space>Ejjjjj<space><space>kkh2jjjjjjl<enter>l<left>Gh<tab>C<space>9";
+        for key in crate::snapshot::parse_keys(script) {
+            t.handle_key(key);
+            let (rows, sel) = (snapshot(&t), t.scroll.sel);
+            t.rebuild();
+            assert_eq!(rows, snapshot(&t), "after {key:?}");
+            assert_eq!(sel, t.scroll.sel, "after {key:?}");
+        }
+        // Labels come back from escaped pointers.
+        t.expand_to(usize::MAX);
+        let labels: Vec<String> = snapshot(&t).into_iter().map(|r| r.2).collect();
+        assert!(labels.contains(&"a/b".to_string()));
+        assert!(labels.contains(&"~x".to_string()));
+        assert!(labels.contains(&"".to_string()));
+    }
 
     #[test]
     fn paths() {

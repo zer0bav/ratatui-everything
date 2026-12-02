@@ -40,9 +40,12 @@ impl TableViewer {
             .map(|h| h.trim().to_string())
             .collect();
         let mut rows = Vec::new();
-        for rec in rdr.records().take(MAX_ROWS) {
-            let rec = rec?;
-            rows.push(rec.iter().map(str::to_string).collect::<Vec<_>>());
+        // One reused record instead of a fresh allocation per row.
+        let mut rec = csv::StringRecord::new();
+        while rows.len() < MAX_ROWS && rdr.read_record(&mut rec)? {
+            let mut row = Vec::with_capacity(rec.len());
+            row.extend(rec.iter().map(str::to_string));
+            rows.push(row);
         }
         if headers.is_empty() && rows.is_empty() {
             anyhow::bail!("no rows");

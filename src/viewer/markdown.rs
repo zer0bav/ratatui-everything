@@ -1,5 +1,7 @@
 //! Markdown rendered in the terminal: headings, lists, quotes, tables, highlighted code blocks.
 
+use std::collections::HashMap;
+
 use pulldown_cmark::{
     Alignment as MdAlign, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
 };
@@ -40,8 +42,20 @@ struct TableBuf {
     header_rows: usize,
 }
 
+/// Syntax-highlighted lines of code blocks, keyed by (language, body).
+///
+/// Highlighting is by far the most expensive part of rendering and does not depend on the
+/// width, so a viewer keeps one cache and re-renders (e.g. after a resize) reuse it.
+#[derive(Default)]
+pub struct CodeCache(HashMap<(String, String), Vec<Vec<Span<'static>>>>);
+
 /// Render markdown into styled lines for a given width.
 pub fn render_markdown(src: &str, width: usize) -> Doc {
+    render_markdown_cached(src, width, &mut CodeCache::default())
+}
+
+/// [`render_markdown`], reusing (and filling) `cache` for code blocks.
+pub fn render_markdown_cached(src: &str, width: usize, cache: &mut CodeCache) -> Doc {
     let width = width.max(20);
     let mut doc = Doc::default();
     let mut spans: Vec<Span<'static>> = Vec::new();
@@ -243,7 +257,7 @@ pub fn render_markdown(src: &str, width: usize) -> Doc {
                         if !lang.is_empty() {
                             doc.code_langs.push(lang.clone());
                         }
-                        render_code_block(&mut doc.lines, &lang, &body, width, quote);
+                        render_code_block(&mut doc.lines, lang, body, width, quote, cache);
                         doc.lines.push(Line::raw(""));
                     }
                 }
@@ -339,10 +353,11 @@ pub fn render_markdown(src: &str, width: usize) -> Doc {
 
 fn render_code_block(
     out: &mut Vec<Line<'static>>,
-    lang: &str,
-    body: &str,
+    lang: String,
+    body: String,
     width: usize,
     quote: usize,
+    cache: &mut CodeCache,
 ) {
     let q = "│ ".repeat(quote);
     let border = Style::new().fg(theme::MUTED);
@@ -358,42 +373,54 @@ fn render_code_block(
         Span::styled(title.clone(), theme::accent()),
         Span::styled("─".repeat(inner.saturating_sub(title.width())), border),
     ]));
-    let ss = syntaxes();
-    let syntax = (!lang.is_empty())
-        .then(|| ss.find_syntax_by_token(lang))
-        .flatten();
-    let theme_ = super::code::syntect_theme_pub();
-    let mut hl = syntax.map(|s| HighlightLines::new(s, theme_));
-    for line in body.lines() {
-        let line = line.replace('\t', "    ");
-        let with_nl = format!("{line}\n");
-        let spans: Vec<Span<'static>> = match hl
-            .as_mut()
-            .and_then(|h| h.highlight_line(&with_nl, ss).ok())
-        {
-            Some(regions) => regions
-                .into_iter()
-                .map(|(st, s)| {
-                    Span::styled(
-                        s.trim_end_matches('\n').to_string(),
-                        Style::new().fg(Color::Rgb(
-                            st.foreground.r,
-                            st.foreground.g,
-                            st.foreground.b,
-                        )),
-                    )
-                })
-                .collect(),
-            None => vec![Span::styled(line.clone(), Style::new().fg(Color::Yellow))],
-        };
+    let lines = cache
+        .0
+        .entry((lang, body))
+        .or_insert_with_key(|(lang, body)| highlight_block(lang, body));
+    for spans in lines.iter() {
         let mut l = vec![Span::raw(q.clone()), Span::styled("│ ", border)];
-        l.extend(window_spans(&spans, 0, inner + 1, ""));
+        l.extend(window_spans(spans, 0, inner + 1, ""));
         out.push(Line::from(l));
     }
     out.push(Line::from(vec![
         Span::raw(q),
         Span::styled(format!("╰{}", "─".repeat(inner + 1)), border),
     ]));
+}
+
+/// Highlighted spans for each line of a code block (not yet clipped to any width).
+fn highlight_block(lang: &str, body: &str) -> Vec<Vec<Span<'static>>> {
+    let ss = syntaxes();
+    let syntax = (!lang.is_empty())
+        .then(|| ss.find_syntax_by_token(lang))
+        .flatten();
+    let theme_ = super::code::syntect_theme_pub();
+    let mut hl = syntax.map(|s| HighlightLines::new(s, theme_));
+    body.lines()
+        .map(|line| {
+            let line = line.replace('\t', "    ");
+            let with_nl = format!("{line}\n");
+            match hl
+                .as_mut()
+                .and_then(|h| h.highlight_line(&with_nl, ss).ok())
+            {
+                Some(regions) => regions
+                    .into_iter()
+                    .map(|(st, s)| {
+                        Span::styled(
+                            s.trim_end_matches('\n').to_string(),
+                            Style::new().fg(Color::Rgb(
+                                st.foreground.r,
+                                st.foreground.g,
+                                st.foreground.b,
+                            )),
+                        )
+                    })
+                    .collect(),
+                None => vec![Span::styled(line, Style::new().fg(Color::Yellow))],
+            }
+        })
+        .collect()
 }
 
 fn render_table(out: &mut Vec<Line<'static>>, t: &TableBuf, width: usize) {
@@ -473,14 +500,17 @@ pub struct MarkdownViewer {
     outline: bool,
     prompt: Prompt,
     needle: String,
+    code_cache: CodeCache,
 }
 
 impl MarkdownViewer {
     pub fn new(input: &Input) -> Self {
         let src = String::from_utf8_lossy(&input.bytes).into_owned();
+        let mut code_cache = CodeCache::default();
         MarkdownViewer {
             name: input.name.clone(),
-            doc: render_markdown(&src, 100),
+            doc: render_markdown_cached(&src, 100, &mut code_cache),
+            code_cache,
             src,
             size: input.bytes.len(),
             width: 100,
@@ -546,7 +576,7 @@ impl Viewer for MarkdownViewer {
         if target != self.width {
             let anchor = self.current_heading();
             self.width = target;
-            self.doc = render_markdown(&self.src, target);
+            self.doc = render_markdown_cached(&self.src, target, &mut self.code_cache);
             if let Some(h) = anchor.and_then(|i| self.doc.headings.get(i)) {
                 self.top = h.line;
             }
@@ -730,5 +760,20 @@ mod tests {
         assert!(t.contains("│ x │"));
         assert_eq!(d.headings.len(), 1);
         assert_eq!(d.code_langs, vec!["rust"]);
+    }
+
+    /// Cached code highlighting gives exactly the uncached rendering, at every width.
+    #[test]
+    fn code_cache_is_transparent() {
+        let src = "# T\n\n```rust\nfn main() {\n\tlet x = \"a long string literal\"; // comment\n}\n```\n\n> ```python\n> def f(): return 1\n> ```\n\n```\nplain\n```\n\n```nosuchlang\nx\n```\n\n```rust\nfn main() {\n\tlet x = \"a long string literal\"; // comment\n}\n```\n";
+        let mut cache = CodeCache::default();
+        for w in [100, 30, 20, 108, 100] {
+            assert_eq!(
+                render_markdown_cached(src, w, &mut cache).lines,
+                render_markdown(src, w).lines,
+                "width {w}"
+            );
+        }
+        assert_eq!(cache.0.len(), 4);
     }
 }

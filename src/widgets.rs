@@ -214,27 +214,16 @@ impl DataTable {
 
     fn rebuild(&mut self) {
         let needle = self.filter.to_lowercase();
-        self.view = (0..self.rows.len())
-            .filter(|&i| {
-                needle.is_empty()
-                    || self.rows[i]
-                        .iter()
-                        .any(|c| c.to_lowercase().contains(&needle))
-            })
-            .collect();
+        self.view = if needle.is_empty() {
+            (0..self.rows.len()).collect()
+        } else {
+            let mut finder = LowerFinder::new(&needle);
+            (0..self.rows.len())
+                .filter(|&i| self.rows[i].iter().any(|c| finder.is_match(c)))
+                .collect()
+        };
         if let Some((c, asc)) = self.sort {
-            let rows = &self.rows;
-            self.view.sort_by(|&a, &b| {
-                let (x, y) = (
-                    rows[a].get(c).map(String::as_str).unwrap_or(""),
-                    rows[b].get(c).map(String::as_str).unwrap_or(""),
-                );
-                let o = match (parse_num(x), parse_num(y)) {
-                    (Some(p), Some(q)) => p.partial_cmp(&q).unwrap_or(std::cmp::Ordering::Equal),
-                    _ => x.to_lowercase().cmp(&y.to_lowercase()),
-                };
-                if asc { o } else { o.reverse() }
-            });
+            self.view = sort_view(&self.rows, &self.view, c, asc);
         }
         self.scroll.clamp(self.view.len());
     }
@@ -422,6 +411,77 @@ impl DataTable {
     }
 }
 
+/// `view` (row indices) ordered by column `c`: numerically when both cells are numbers,
+/// otherwise by lowercased text.
+///
+/// Numbers and lowercased text are computed once per row rather than on every comparison.
+/// The comparator gives the same answer as comparing the cells directly, and the sort runs on
+/// the same element type and length, so the order is identical even for mixed columns.
+fn sort_view(rows: &[Vec<String>], view: &[usize], c: usize, asc: bool) -> Vec<usize> {
+    let cell = |i: usize| rows[i].get(c).map(String::as_str).unwrap_or("");
+    let nums: Vec<Option<f64>> = view.iter().map(|&i| parse_num(cell(i))).collect();
+    // Text is only compared when at least one side is not a number.
+    let texts: Vec<std::borrow::Cow<str>> = if nums.iter().all(Option::is_some) {
+        Vec::new()
+    } else {
+        view.iter().map(|&i| lowercase(cell(i))).collect()
+    };
+    let mut order: Vec<usize> = (0..view.len()).collect();
+    order.sort_by(|&a, &b| {
+        let o = match (nums[a], nums[b]) {
+            (Some(p), Some(q)) => p.partial_cmp(&q).unwrap_or(std::cmp::Ordering::Equal),
+            _ => texts[a].cmp(&texts[b]),
+        };
+        if asc { o } else { o.reverse() }
+    });
+    order.into_iter().map(|p| view[p]).collect()
+}
+
+/// `s.to_lowercase()`, borrowing when that would not change anything.
+fn lowercase(s: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    if !s.is_ascii() {
+        Cow::Owned(s.to_lowercase())
+    } else if s.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(s.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
+/// Case-insensitive substring test: `is_match(hay)` equals `hay.to_lowercase().contains(needle)`
+/// for an already lowercased `needle`, but does not allocate for ASCII text.
+pub struct LowerFinder {
+    needle: String,
+    finder: memchr::memmem::Finder<'static>,
+    buf: Vec<u8>,
+}
+
+impl LowerFinder {
+    pub fn new(needle: &str) -> Self {
+        LowerFinder {
+            needle: needle.to_string(),
+            finder: memchr::memmem::Finder::new(needle.as_bytes()).into_owned(),
+            buf: Vec::new(),
+        }
+    }
+
+    /// The (lowercased) needle.
+    pub fn needle(&self) -> &str {
+        &self.needle
+    }
+
+    pub fn is_match(&mut self, hay: &str) -> bool {
+        if !hay.is_ascii() {
+            return hay.to_lowercase().contains(&self.needle);
+        }
+        // ASCII lowercases byte by byte (and can never contain a non-ASCII needle).
+        self.buf.clear();
+        self.buf.extend(hay.bytes().map(|b| b.to_ascii_lowercase()));
+        self.finder.find(&self.buf).is_some()
+    }
+}
+
 pub fn parse_num(s: &str) -> Option<f64> {
     let t = s.trim();
     if t.is_empty() {
@@ -430,10 +490,133 @@ pub fn parse_num(s: &str) -> Option<f64> {
     if let Some(h) = t.strip_prefix("0x") {
         return u64::from_str_radix(h, 16).ok().map(|v| v as f64);
     }
-    t.replace('_', "")
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite())
+    let v = if t.contains('_') {
+        t.replace('_', "").parse::<f64>()
+    } else {
+        t.parse::<f64>()
+    };
+    v.ok().filter(|v| v.is_finite())
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+
+    const CELLS: &[&str] = &[
+        "",
+        " ",
+        "10",
+        "9",
+        "5a",
+        "a",
+        "B",
+        "b",
+        "1_000",
+        "0x1f",
+        "-3.5",
+        "1e3",
+        "inf",
+        "NaN",
+        "Zeta",
+        "zeta",
+        "Émile",
+        "émile",
+        "Straße",
+        "STRASSE",
+        "\u{212a}elvin",
+        "İstanbul",
+        "ΣΑΣ",
+        "ǅ",
+        "x y",
+        "0",
+        "00",
+        " 7 ",
+        "1__0",
+    ];
+
+    /// The comparator `sort_view` must reproduce, applied to the cells directly.
+    fn reference_sort(rows: &[Vec<String>], view: &[usize], c: usize, asc: bool) -> Vec<usize> {
+        let mut v = view.to_vec();
+        v.sort_by(|&a, &b| {
+            let (x, y) = (
+                rows[a].get(c).map(String::as_str).unwrap_or(""),
+                rows[b].get(c).map(String::as_str).unwrap_or(""),
+            );
+            let o = match (parse_num(x), parse_num(y)) {
+                (Some(p), Some(q)) => p.partial_cmp(&q).unwrap_or(std::cmp::Ordering::Equal),
+                _ => x.to_lowercase().cmp(&y.to_lowercase()),
+            };
+            if asc { o } else { o.reverse() }
+        });
+        v
+    }
+
+    #[test]
+    fn sort_view_matches_direct_comparison() {
+        // Mixed numbers and text make the order non-transitive; it must still match exactly.
+        let mut x = 7u64;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as usize
+        };
+        for len in [0, 1, 2, 5, 20, 33, 100, 1000] {
+            let rows: Vec<Vec<String>> = (0..len)
+                .map(|_| {
+                    let n = next() % 3;
+                    (0..n)
+                        .map(|_| CELLS[next() % CELLS.len()].to_string())
+                        .collect()
+                })
+                .collect();
+            let view: Vec<usize> = (0..len).filter(|_| next() % 4 != 0).collect();
+            for c in 0..3 {
+                for asc in [true, false] {
+                    assert_eq!(
+                        sort_view(&rows, &view, c, asc),
+                        reference_sort(&rows, &view, c, asc)
+                    );
+                }
+            }
+        }
+        // All-numeric columns skip the text keys.
+        let rows: Vec<Vec<String>> = ["3", "1_0", "0x2", "-1", "2.5"]
+            .iter()
+            .map(|s| vec![s.to_string()])
+            .collect();
+        assert_eq!(
+            sort_view(&rows, &[0, 1, 2, 3, 4], 0, true),
+            vec![3, 2, 4, 0, 1]
+        );
+    }
+
+    #[test]
+    fn lower_finder_matches_to_lowercase() {
+        let needles = [
+            "", "a", "e", "ss", "k", "i̇", "σ", "ς", "ǆ", "émi", "x y", "1", "zz",
+        ];
+        for n in needles {
+            let n = n.to_lowercase();
+            let mut f = LowerFinder::new(&n);
+            for h in CELLS {
+                assert_eq!(
+                    f.is_match(h),
+                    h.to_lowercase().contains(&n),
+                    "{h:?} / {n:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn parse_num_underscores() {
+        assert_eq!(parse_num("1_000"), Some(1000.0));
+        assert_eq!(parse_num(" 2.5 "), Some(2.5));
+        assert_eq!(parse_num("0x10"), Some(16.0));
+        assert_eq!(parse_num("inf"), None);
+        assert_eq!(parse_num("abc"), None);
+    }
 }
 
 // ───────────────────────────── text helpers ─────────────────────────────

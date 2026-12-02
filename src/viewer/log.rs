@@ -1,6 +1,7 @@
 //! Logs and live streams: follow mode, level colors, filter, level threshold, rate sparkline.
 //! Works on files (tails them like `tail -f`) and on piped stdin.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -20,7 +21,7 @@ use super::tree::TreeViewer;
 use super::{Action, Input, Viewer, base_info, merge};
 use crate::detect::{Kind, starts_with_timestamp};
 use crate::theme;
-use crate::widgets::{Prompt, PromptEvent};
+use crate::widgets::{LowerFinder, Prompt, PromptEvent};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Level {
@@ -54,13 +55,18 @@ impl Level {
         }
     }
     fn from_word(w: &str) -> Option<Level> {
-        Some(match w.to_ascii_uppercase().as_str() {
-            "ERROR" | "ERR" | "FATAL" | "CRIT" | "CRITICAL" | "PANIC" | "EMERG" | "ALERT"
-            | "SEVERE" | "E" => Level::Error,
-            "WARN" | "WARNING" | "W" => Level::Warn,
-            "INFO" | "NOTICE" | "I" => Level::Info,
-            "DEBUG" | "DBG" | "D" => Level::Debug,
-            "TRACE" | "VERBOSE" | "T" => Level::Trace,
+        // Uppercase into a stack buffer: no level name is longer than 8 bytes.
+        let mut buf = [0u8; 8];
+        let up = buf.get_mut(..w.len())?;
+        up.copy_from_slice(w.as_bytes());
+        up.make_ascii_uppercase();
+        Some(match &*up {
+            b"ERROR" | b"ERR" | b"FATAL" | b"CRIT" | b"CRITICAL" | b"PANIC" | b"EMERG"
+            | b"ALERT" | b"SEVERE" | b"E" => Level::Error,
+            b"WARN" | b"WARNING" | b"W" => Level::Warn,
+            b"INFO" | b"NOTICE" | b"I" => Level::Info,
+            b"DEBUG" | b"DBG" | b"D" => Level::Debug,
+            b"TRACE" | b"VERBOSE" | b"T" => Level::Trace,
             _ => return None,
         })
     }
@@ -75,22 +81,62 @@ pub struct LogLine {
     json: bool,
 }
 
+/// The fields of a JSON object in document order. A repeated key keeps its first position and
+/// takes the last value, exactly like `serde_json::Map` (with `preserve_order`), but without
+/// hashing: log lines have a handful of keys, so linear lookups are cheaper.
+struct Fields(Vec<(String, Value)>);
+
+impl Fields {
+    fn get(&self, k: &str) -> Option<&Value> {
+        self.0.iter().find(|(key, _)| key == k).map(|(_, v)| v)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Fields {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = Fields;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Fields, A::Error> {
+                let mut out: Vec<(String, Value)> = Vec::new();
+                while let Some((k, v)) = m.next_entry::<String, Value>()? {
+                    match out.iter_mut().find(|(key, _)| *key == k) {
+                        Some(e) => e.1 = v,
+                        None => out.push((k, v)),
+                    }
+                }
+                Ok(Fields(out))
+            }
+        }
+        d.deserialize_map(V)
+    }
+}
+
+const LEVEL_KEYS: [&str; 4] = ["level", "lvl", "severity", "loglevel"];
+const MSG_KEYS: [&str; 4] = ["msg", "message", "event", "text"];
+const TIME_KEYS: [&str; 5] = ["time", "ts", "timestamp", "@timestamp", "t"];
+
 /// Classify a raw line. JSON lines are reformatted as `time LEVEL msg k=v`.
 pub fn parse_line(raw: &str) -> LogLine {
+    use std::fmt::Write;
     let raw = raw.trim_end_matches('\r');
     if raw.starts_with('{')
-        && let Ok(Value::Object(o)) = serde_json::from_str::<Value>(raw)
+        && let Ok(o) = serde_json::from_str::<Fields>(raw)
     {
         let get = |keys: &[&str]| {
-            keys.iter().find_map(|k| o.get(*k)).map(|v| {
-                v.as_str()
-                    .map(str::to_string)
-                    .unwrap_or_else(|| v.to_string())
-            })
+            keys.iter()
+                .find_map(|k| o.get(k))
+                .map(|v| match v.as_str() {
+                    Some(s) => Cow::Borrowed(s),
+                    None => Cow::Owned(v.to_string()),
+                })
         };
-        let lvl = get(&["level", "lvl", "severity", "loglevel"]);
-        let msg = get(&["msg", "message", "event", "text"]).unwrap_or_default();
-        let ts = get(&["time", "ts", "timestamp", "@timestamp", "t"]).unwrap_or_default();
+        let lvl = get(&LEVEL_KEYS);
+        let msg = get(&MSG_KEYS).unwrap_or_default();
+        let ts = get(&TIME_KEYS).unwrap_or_default();
         let level = lvl
             .as_deref()
             .and_then(Level::from_word)
@@ -105,34 +151,23 @@ pub fn parse_line(raw: &str) -> LogLine {
         if let Some(l) = &lvl {
             let up = l.to_ascii_uppercase();
             level_at = Some((text.len(), text.len() + up.len()));
-            text.push_str(&format!("{up:<5} "));
+            let _ = write!(text, "{up:<5} ");
         }
         text.push_str(&msg);
-        for (k, v) in &o {
-            if [
-                "level",
-                "lvl",
-                "severity",
-                "loglevel",
-                "msg",
-                "message",
-                "event",
-                "text",
-                "time",
-                "ts",
-                "timestamp",
-                "@timestamp",
-                "t",
-            ]
-            .contains(&k.as_str())
-            {
+        for (k, v) in &o.0 {
+            let k = k.as_str();
+            if LEVEL_KEYS.contains(&k) || MSG_KEYS.contains(&k) || TIME_KEYS.contains(&k) {
                 continue;
             }
-            let v = v
-                .as_str()
-                .map(str::to_string)
-                .unwrap_or_else(|| v.to_string());
-            text.push_str(&format!(" {k}={v}"));
+            text.push(' ');
+            text.push_str(k);
+            text.push('=');
+            match v.as_str() {
+                Some(s) => text.push_str(s),
+                None => {
+                    let _ = write!(text, "{v}");
+                }
+            }
         }
         return LogLine {
             text,
@@ -287,21 +322,39 @@ impl LogViewer {
         self.counts[l.level as usize] += 1;
         self.this_sec += 1;
         let ok = self.passes(&l);
+        // The raw text is only needed to reopen JSON lines as a tree; other lines keep an
+        // empty (non-allocating) placeholder so indices stay aligned with `lines`.
+        self.raw.push(if l.json {
+            raw.to_string()
+        } else {
+            String::new()
+        });
         self.lines.push(l);
-        self.raw.push(raw.to_string());
         if ok {
             self.view.push(self.lines.len() - 1);
         }
     }
 
+    /// Parse every line of `chunk`, which ends with a newline.
+    fn push_lines(&mut self, chunk: &[u8]) {
+        let text = String::from_utf8_lossy(chunk);
+        for l in text.split_terminator('\n') {
+            self.push_line(l);
+        }
+    }
+
     fn ingest(&mut self, data: &[u8]) {
         self.size += data.len();
-        self.partial.extend_from_slice(data);
-        if let Some(last_nl) = self.partial.iter().rposition(|&b| b == b'\n') {
-            let complete: Vec<u8> = self.partial.drain(..=last_nl).collect();
-            let text = String::from_utf8_lossy(&complete);
-            for l in text.split('\n').take(text.matches('\n').count()) {
-                self.push_line(l);
+        if self.partial.is_empty() {
+            // Common case: parse complete lines straight from `data`, keep only the tail.
+            let cut = memchr::memrchr(b'\n', data).map_or(0, |i| i + 1);
+            self.push_lines(&data[..cut]);
+            self.partial.extend_from_slice(&data[cut..]);
+        } else {
+            self.partial.extend_from_slice(data);
+            if let Some(last_nl) = memchr::memrchr(b'\n', &self.partial) {
+                let complete: Vec<u8> = self.partial.drain(..=last_nl).collect();
+                self.push_lines(&complete);
             }
         }
         if self.lines.len() > MAX_LINES {
@@ -320,8 +373,17 @@ impl LogViewer {
     }
 
     fn rebuild(&mut self) {
+        // Same test as `passes`, with the lowercased filter prepared once.
+        let mut finder =
+            (!self.filter.is_empty()).then(|| LowerFinder::new(&self.filter.to_lowercase()));
         self.view = (0..self.lines.len())
-            .filter(|&i| self.passes(&self.lines[i]))
+            .filter(|&i| {
+                let l = &self.lines[i];
+                l.level >= self.min_level
+                    && finder
+                        .as_mut()
+                        .is_none_or(|f| f.is_match(&l.text) != self.exclude)
+            })
             .collect();
         self.sel = None;
     }
@@ -744,5 +806,163 @@ mod tests {
         let j = parse_line(r#"{"level":"warn","msg":"slow","ms":900}"#);
         assert_eq!(j.level, Level::Warn);
         assert!(j.text.contains("slow ms=900"));
+    }
+
+    #[test]
+    fn level_words() {
+        for (w, l) in [
+            ("error", Some(Level::Error)),
+            ("CRITICAL", Some(Level::Error)),
+            ("Warning", Some(Level::Warn)),
+            ("i", Some(Level::Info)),
+            ("dbg", Some(Level::Debug)),
+            ("VERBOSE", Some(Level::Trace)),
+            ("", None),
+            ("CRITICALS", None),
+            ("informational", None),
+            ("ınfo", None),
+        ] {
+            assert_eq!(Level::from_word(w), l, "{w}");
+        }
+    }
+
+    #[test]
+    fn json_line_text() {
+        let j =
+            parse_line(r#"{"ts":"t0","level":"error","msg":"m","n":1.5,"o":{"a":[1]},"s":"x y"}"#);
+        assert_eq!(j.text, r#"t0 ERROR m n=1.5 o={"a":[1]} s=x y"#);
+        assert_eq!(j.level_at, Some((3, 8)));
+        assert_eq!(j.ts_end, 3);
+    }
+
+    /// The previous `serde_json::Value` based formatting of JSON lines.
+    fn reference_json(raw: &str) -> Option<(String, Level, Option<(usize, usize)>, usize)> {
+        let Ok(Value::Object(o)) = serde_json::from_str::<Value>(raw) else {
+            return None;
+        };
+        let get = |keys: &[&str]| {
+            keys.iter().find_map(|k| o.get(*k)).map(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| v.to_string())
+            })
+        };
+        let lvl = get(&LEVEL_KEYS);
+        let msg = get(&MSG_KEYS).unwrap_or_default();
+        let ts = get(&TIME_KEYS).unwrap_or_default();
+        let level = lvl
+            .as_deref()
+            .and_then(Level::from_word)
+            .unwrap_or(Level::None);
+        let mut text = String::new();
+        if !ts.is_empty() {
+            text.push_str(&ts);
+            text.push(' ');
+        }
+        let ts_end = text.len();
+        let mut level_at = None;
+        if let Some(l) = &lvl {
+            let up = l.to_ascii_uppercase();
+            level_at = Some((text.len(), text.len() + up.len()));
+            text.push_str(&format!("{up:<5} "));
+        }
+        text.push_str(&msg);
+        for (k, v) in &o {
+            if LEVEL_KEYS.contains(&k.as_str())
+                || MSG_KEYS.contains(&k.as_str())
+                || TIME_KEYS.contains(&k.as_str())
+            {
+                continue;
+            }
+            let v = v
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| v.to_string());
+            text.push_str(&format!(" {k}={v}"));
+        }
+        Some((text, level, level_at, ts_end))
+    }
+
+    #[test]
+    fn json_lines_match_value_formatting() {
+        for raw in [
+            r#"{}"#,
+            r#"{"msg":"only"}"#,
+            r#"{"a":1,"a":2,"b":3,"a":{"x":[1,2]}}"#,
+            r#"{"level":"warn","level":"error","msg":"dup level"}"#,
+            r#"{"lvl":3,"message":null,"t":1.5e3,"z":true,"y":"s p"}"#,
+            r#"{"severity":"ınfo","text":"ü","@timestamp":"2024"}"#,
+            r#"{"level":"x","msg":"m","time":"t","ts":"u","event":"e"}"#,
+            r#"{"k\"ey":"v\nw","n":-0.0,"big":12345678901234567890}"#,
+            r#"{"nested":{"level":"error"},"msg":"n"}"#,
+            r#"{"a":1} trailing"#,
+            r#"{"a":1,}"#,
+            r#"{"#,
+            "{\"level\":\"info\",\"msg\":\"cr\"}\r",
+        ] {
+            let l = parse_line(raw);
+            match reference_json(raw.trim_end_matches('\r')) {
+                Some((text, level, level_at, ts_end)) => {
+                    assert!(l.json, "{raw}");
+                    assert_eq!(l.text, text, "{raw}");
+                    assert_eq!(l.level, level, "{raw}");
+                    assert_eq!(l.level_at, level_at, "{raw}");
+                    assert_eq!(l.ts_end, ts_end, "{raw}");
+                }
+                None => assert!(!l.json, "{raw}"),
+            }
+        }
+    }
+
+    /// Feeding data in arbitrary chunks gives the same lines as feeding it at once,
+    /// and only JSON lines keep their raw text.
+    #[test]
+    fn ingest_chunks() {
+        let data = "2024-01-01 10:00:00 INFO a\r\n{\"level\":\"warn\",\"msg\":\"j\"}\n\nplain \u{e9}\n[ERROR] x\npartial";
+        let mut whole = LogViewer::empty("w");
+        whole.ingest(data.as_bytes());
+        whole.flush_partial();
+        for step in [1, 2, 3, 7, 100] {
+            let mut v = LogViewer::empty("c");
+            for chunk in data.as_bytes().chunks(step) {
+                v.ingest(chunk);
+            }
+            v.flush_partial();
+            let texts =
+                |v: &LogViewer| -> Vec<String> { v.lines.iter().map(|l| l.text.clone()).collect() };
+            assert_eq!(texts(&v), texts(&whole));
+            assert_eq!(v.raw, whole.raw);
+            assert_eq!(v.view, whole.view);
+            assert_eq!(v.size, data.len());
+        }
+        assert_eq!(whole.lines.len(), 6);
+        assert_eq!(whole.raw[1], "{\"level\":\"warn\",\"msg\":\"j\"}");
+        assert!(
+            whole
+                .raw
+                .iter()
+                .enumerate()
+                .all(|(i, r)| r.is_empty() == (i != 1))
+        );
+    }
+
+    #[test]
+    fn filter_rebuild() {
+        let mut v = LogViewer::empty("f");
+        v.ingest(b"INFO Alpha\nERROR beta\nWARN ALPHA beta\nDEBUG \xc3\x89t\xc3\xa9\n");
+        v.filter = "alpha".into();
+        v.rebuild();
+        assert_eq!(v.view, vec![0, 2]);
+        v.exclude = true;
+        v.rebuild();
+        assert_eq!(v.view, vec![1, 3]);
+        v.exclude = false;
+        v.filter = "\u{e9}t\u{e9}".into();
+        v.rebuild();
+        assert_eq!(v.view, vec![3]);
+        v.filter.clear();
+        v.min_level = Level::Warn;
+        v.rebuild();
+        assert_eq!(v.view, vec![1, 2]);
     }
 }

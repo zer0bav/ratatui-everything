@@ -184,8 +184,7 @@ fn sniff_text(name: Option<&str>, ext: &str, bytes: &[u8], head: &[u8]) -> Kind 
     let text = String::from_utf8_lossy(head);
     let trimmed = text.trim_start_matches('\u{feff}').trim_start();
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
-        if bytes.len() < 256 << 20 && serde_json::from_slice::<serde::de::IgnoredAny>(bytes).is_ok()
-        {
+        if bytes.len() < 256 << 20 && is_json(bytes) {
             return Kind::Json;
         }
         let lines: Vec<&str> = text
@@ -221,6 +220,176 @@ fn sniff_text(name: Option<&str>, ext: &str, bytes: &[u8], head: &[u8]) -> Kind 
         return Kind::Csv;
     }
     Kind::Text
+}
+
+/// True exactly when `serde_json::from_slice::<serde::de::IgnoredAny>(b)` succeeds: one strict
+/// JSON value with optional surrounding whitespace, at any nesting depth. Like serde_json when it
+/// ignores values, string contents are not checked for valid UTF-8.
+///
+/// Detection only needs a yes/no, so this is a single tight pass over the bytes with no
+/// deserializer machinery; it is several times faster than serde_json on large documents.
+pub fn is_json(b: &[u8]) -> bool {
+    // Open containers, innermost last.
+    let mut stack: Vec<u8> = Vec::new();
+    let mut i = 0;
+    loop {
+        // A value starts at `i` (after optional whitespace).
+        i = skip_ws(b, i);
+        let Some(&c) = b.get(i) else {
+            return false;
+        };
+        i = match c {
+            b'{' | b'[' => {
+                let close = if c == b'{' { b'}' } else { b']' };
+                let j = skip_ws(b, i + 1);
+                if b.get(j) == Some(&close) {
+                    j + 1
+                } else {
+                    stack.push(c);
+                    if c == b'{' {
+                        match json_key(b, j) {
+                            Some(k) => i = k,
+                            None => return false,
+                        }
+                    } else {
+                        i = j;
+                    }
+                    continue;
+                }
+            }
+            b'"' => match json_string(b, i + 1) {
+                Some(j) => j,
+                None => return false,
+            },
+            b't' if b[i..].starts_with(b"true") => i + 4,
+            b'f' if b[i..].starts_with(b"false") => i + 5,
+            b'n' if b[i..].starts_with(b"null") => i + 4,
+            b'-' | b'0'..=b'9' => match json_number(b, i) {
+                Some(j) => j,
+                None => return false,
+            },
+            _ => return false,
+        };
+        // After a value: close finished containers, or move on to the next element.
+        loop {
+            i = skip_ws(b, i);
+            let Some(&open) = stack.last() else {
+                return i == b.len();
+            };
+            match b.get(i) {
+                Some(b',') => {
+                    if open == b'{' {
+                        match json_key(b, skip_ws(b, i + 1)) {
+                            Some(k) => i = k,
+                            None => return false,
+                        }
+                    } else {
+                        i += 1;
+                    }
+                    break;
+                }
+                Some(b']') if open == b'[' => {
+                    stack.pop();
+                    i += 1;
+                }
+                Some(b'}') if open == b'{' => {
+                    stack.pop();
+                    i += 1;
+                }
+                _ => return false,
+            }
+        }
+    }
+}
+
+fn skip_ws(b: &[u8], i: usize) -> usize {
+    let rest = b.get(i..).unwrap_or_default();
+    i + rest
+        .iter()
+        .position(|c| !matches!(c, b' ' | b'\n' | b'\t' | b'\r'))
+        .unwrap_or(rest.len())
+}
+
+/// `"key"` + `:` at `i`; returns the index just after the colon.
+fn json_key(b: &[u8], i: usize) -> Option<usize> {
+    if b.get(i) != Some(&b'"') {
+        return None;
+    }
+    let j = skip_ws(b, json_string(b, i + 1)?);
+    (b.get(j) == Some(&b':')).then_some(j + 1)
+}
+
+/// String body starting after the opening quote; returns the index after the closing quote.
+fn json_string(b: &[u8], mut i: usize) -> Option<usize> {
+    const ONES: u64 = u64::MAX / 255;
+    const HIGH: u64 = ONES << 7;
+    loop {
+        // Skip eight plain bytes at a time (no quote, backslash or control character).
+        while let Some(chunk) = b.get(i..i + 8) {
+            let x = u64::from_le_bytes(chunk.try_into().ok()?);
+            let ctrl = x.wrapping_sub(ONES * 0x20) & !x;
+            let q = x ^ (ONES * b'"' as u64);
+            let quote = q.wrapping_sub(ONES) & !q;
+            let s = x ^ (ONES * b'\\' as u64);
+            let slash = s.wrapping_sub(ONES) & !s;
+            let hits = (ctrl | quote | slash) & HIGH;
+            if hits != 0 {
+                // The lowest flagged byte is always a real hit: jump straight to it.
+                i += hits.trailing_zeros() as usize / 8;
+                break;
+            }
+            i += 8;
+        }
+        match *b.get(i)? {
+            b'"' => return Some(i + 1),
+            b'\\' => {
+                i += match *b.get(i + 1)? {
+                    b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => 2,
+                    b'u' if b.get(i + 2..i + 6)?.iter().all(u8::is_ascii_hexdigit) => 6,
+                    _ => return None,
+                };
+            }
+            0..0x20 => return None,
+            _ => i += 1,
+        }
+    }
+}
+
+/// Number starting at `i`; returns the index after it.
+fn json_number(b: &[u8], mut i: usize) -> Option<usize> {
+    let digits = |mut i: usize| {
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        i
+    };
+    if b.get(i) == Some(&b'-') {
+        i += 1;
+    }
+    match *b.get(i)? {
+        b'0' => i += 1,
+        b'1'..=b'9' => i = digits(i + 1),
+        _ => return None,
+    }
+    if b.get(i) == Some(&b'.') {
+        let j = digits(i + 1);
+        if j == i + 1 {
+            return None;
+        }
+        i = j;
+    }
+    if let Some(b'e' | b'E') = b.get(i) {
+        i += 1;
+        if let Some(b'+' | b'-') = b.get(i) {
+            i += 1;
+        }
+        let j = digits(i);
+        if j == i {
+            return None;
+        }
+        i = j;
+    }
+    Some(i)
 }
 
 const LEVELS: [&str; 9] = [
@@ -311,5 +480,92 @@ mod tests {
         let log = "2024-01-01 10:00:00 INFO start\n2024-01-01 10:00:01 WARN slow\n2024-01-01 10:00:02 ERROR boom\n";
         assert_eq!(detect(None, log.as_bytes()), Kind::Log);
         assert_eq!(detect(None, b"name,age\nbob,3\nann,4\n"), Kind::Csv);
+    }
+
+    /// `is_json` must agree with the serde_json check it replaces on every input.
+    #[test]
+    fn is_json_matches_serde_json() {
+        let serde = |b: &[u8]| serde_json::from_slice::<serde::de::IgnoredAny>(b).is_ok();
+        let mut cases: Vec<Vec<u8>> = [
+            &b""[..],
+            b" ",
+            b"{}",
+            b"[]",
+            b" [ ] ",
+            b"{\"a\":1}",
+            b"{\"a\" : [1, 2 ,3] }\n",
+            b"[1,]",
+            b"{\"a\":1,}",
+            b"{,}",
+            b"[,1]",
+            b"[}",
+            b"{]",
+            b"01",
+            b"-0",
+            b"-",
+            b"1.",
+            b"1.5e",
+            b"1e+",
+            b"1E-7",
+            b"-0.0e00",
+            b"\"\\u12\"",
+            b"\"\\u12g4\"",
+            b"\"\\uD800\"",
+            b"\"\\x\"",
+            b"\"a\tb\"",
+            b"\"\x7f\"",
+            b"\"\xff\xfe\"",
+            b"\xef\xbb\xbf{}",
+            b"\x0c{}",
+            b"{}\x0c",
+            b"{} {}",
+            b"nul",
+            b"truex",
+            b"[true,false,null]",
+            b"{\"a\":{\"b\":{\"c\":[[[]]]}}}",
+            b"[\"        long string with spaces and \\\" escapes        \"]",
+            b"[1                                         ,2]",
+        ]
+        .iter()
+        .map(|c| c.to_vec())
+        .collect();
+        cases.push([b"[".repeat(5000), b"]".repeat(5000)].concat());
+        cases.push([b"[".repeat(5000), b"]".repeat(4999)].concat());
+        // Every prefix and single-byte edit of a document that uses all of the grammar.
+        let doc =
+            br#"{"a": [1, -2.5e+3, 0, true, false, null, "x\"y\\\u00e9\n tab	"], "b": {}, "c" :[],
+          "d": {"e": [[], {"f": "long enough to take the eight-byte path"}]}}"#;
+        for n in 0..=doc.len() {
+            cases.push(doc[..n].to_vec());
+        }
+        for p in 0..doc.len() {
+            for &c in b"{}[]\",:0-.eE \\u\x01\x0ctx" {
+                let mut d = doc.to_vec();
+                d[p] = c;
+                cases.push(d);
+            }
+            let mut d = doc.to_vec();
+            d.remove(p);
+            cases.push(d);
+        }
+        // Random short strings over the JSON alphabet.
+        let alphabet = b"{}[]\",:0123-+.eE \n\t\\uaftrlsnx\x01";
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as usize
+        };
+        for _ in 0..50_000 {
+            let len = next() % 24;
+            let s: Vec<u8> = (0..len)
+                .map(|_| alphabet[next() % alphabet.len()])
+                .collect();
+            cases.push(s);
+        }
+        for c in &cases {
+            assert_eq!(is_json(c), serde(c), "{:?}", String::from_utf8_lossy(c));
+        }
     }
 }
