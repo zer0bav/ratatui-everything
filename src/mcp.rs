@@ -15,10 +15,10 @@ use crate::{analysis, snapshot};
 const SUPPORTED: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS: &str = "ratatui-everything (rte) understands almost any file: JSON/YAML/TOML/JSONL, CSV/TSV, \
-markdown, source code, logs, images, ELF/PE/Mach-O binaries and directories. Start with rte_inspect for a structured \
+markdown, source code, logs, images, ELF/PE/Mach-O binaries and directories. Start with inspect for a structured \
 summary (binaries include hardening checks, capability findings from imports, sections with entropy and interesting \
-strings). Use rte_render to see exactly what the TUI shows a human, rte_query for JSON-pointer lookups in structured \
-data, and rte_hexdump / rte_strings for raw bytes.";
+strings). Use render to see exactly what the TUI shows a human, query for JSON-pointer lookups in structured \
+data, and hexdump / strings for raw bytes.";
 
 fn tools() -> Value {
     let path = json!({"type": "string", "description": "File or directory path (absolute, relative to the server's cwd, or starting with ~)"});
@@ -29,21 +29,21 @@ fn tools() -> Value {
     let as_kind = json!({"type": "string", "enum": kinds, "description": "Force a viewer instead of auto-detecting"});
     json!([
         {
-            "name": "rte_detect",
+            "name": "detect",
             "title": "Detect file kind",
             "description": "Detect what a file or directory is (kind, MIME type, size). Cheap: reads only the first 8 KiB.",
             "inputSchema": {"type": "object", "properties": {"path": path}, "required": ["path"]},
             "annotations": {"readOnlyHint": true, "openWorldHint": false}
         },
         {
-            "name": "rte_inspect",
+            "name": "inspect",
             "title": "Inspect anything",
             "description": "Structured JSON summary of a file or directory. JSON/YAML/TOML: shape and top-level keys. CSV: column types and stats. Logs: level counts, first errors, tail. Markdown: outline and links. Images: size and dominant colors. ELF/PE/Mach-O: header, hardening (PIE/NX/RELRO/canary/ASLR/DEP/CFG/signature), capability findings from imports (injection, anti-debug, network...), packer hints, sections with entropy, imports/exports, interesting strings (URLs, IPs, paths, registry keys). Directories: typed listing.",
             "inputSchema": {"type": "object", "properties": {"path": path, "as": as_kind}, "required": ["path"]},
             "annotations": {"readOnlyHint": true, "openWorldHint": false}
         },
         {
-            "name": "rte_render",
+            "name": "render",
             "title": "Render the TUI as text",
             "description": "Render the interactive terminal UI for a file headlessly and return the screen as plain text — exactly what a human sees in rte. Optionally replay keys first, e.g. '3' (imports tab of a binary), '/error<enter>' (filter a log), 'jjj<enter>' (navigate a tree). Special keys: <enter> <esc> <tab> <s-tab> <up> <down> <left> <right> <pgup> <pgdn> <home> <end> <bs> <space> <c-d>.",
             "inputSchema": {
@@ -60,7 +60,7 @@ fn tools() -> Value {
             "annotations": {"readOnlyHint": true, "openWorldHint": false}
         },
         {
-            "name": "rte_hexdump",
+            "name": "hexdump",
             "title": "Hex dump",
             "description": "hexdump -C style dump of a byte range of a file.",
             "inputSchema": {
@@ -75,7 +75,7 @@ fn tools() -> Value {
             "annotations": {"readOnlyHint": true, "openWorldHint": false}
         },
         {
-            "name": "rte_strings",
+            "name": "strings",
             "title": "Extract strings",
             "description": "Extract ASCII and UTF-16LE strings with file offsets and tags (url, ip, path, registry, module, email, secret?, format).",
             "inputSchema": {
@@ -92,7 +92,7 @@ fn tools() -> Value {
             "annotations": {"readOnlyHint": true, "openWorldHint": false}
         },
         {
-            "name": "rte_query",
+            "name": "query",
             "title": "Query structured data",
             "description": "Read a value from JSON, JSON Lines, YAML or TOML by JSON pointer (RFC 6901), e.g. '/dependencies/serde' or '/items/0/name'. Empty pointer returns the whole document (truncated if large).",
             "inputSchema": {
@@ -149,9 +149,11 @@ fn truncate_json(v: &Value, max: usize) -> String {
 }
 
 pub fn call_tool(name: &str, a: &Value) -> Result<String> {
+    // Tool names used to carry an `rte_` prefix; clients already namespace them by server.
+    let name = name.strip_prefix("rte_").unwrap_or(name);
     let path = resolve(arg_str(a, "path").context("missing 'path'")?);
     match name {
-        "rte_detect" => {
+        "detect" => {
             let meta = std::fs::metadata(&path).with_context(|| format!("{}", path.display()))?;
             let kind = viewer::dir::quick_kind(&path).unwrap_or(Kind::Hex);
             let mime = if meta.is_dir() {
@@ -168,18 +170,18 @@ pub fn call_tool(name: &str, a: &Value) -> Result<String> {
                 "size": if meta.is_dir() { Value::Null } else { json!(meta.len()) },
             }))?)
         }
-        "rte_inspect" => {
+        "inspect" => {
             let v = viewer::open_path(&path, arg_kind(a)?)?;
             Ok(truncate_json(&v.inspect(), 200_000))
         }
-        "rte_render" => {
+        "render" => {
             let v = viewer::open_path(&path, arg_kind(a)?)?;
             let w = arg_u64(a, "width", 120).clamp(40, 400) as u16;
             let h = arg_u64(a, "height", 40).clamp(10, 200) as u16;
             let keys = snapshot::parse_keys(arg_str(a, "keys").unwrap_or(""));
             snapshot::render(v, w, h, &keys, snapshot::Format::Text)
         }
-        "rte_hexdump" => {
+        "hexdump" => {
             let data = source::read_file(&path)?;
             let off = arg_u64(a, "offset", 0) as usize;
             let len = arg_u64(a, "length", 256).clamp(1, 65536) as usize;
@@ -191,7 +193,7 @@ pub fn call_tool(name: &str, a: &Value) -> Result<String> {
             }
             Ok(hex::hexdump(&data, off, len))
         }
-        "rte_strings" => {
+        "strings" => {
             let data = source::read_file(&path)?;
             let min = arg_u64(a, "min_len", 5).max(3) as usize;
             let limit = arg_u64(a, "limit", 300).clamp(1, 5000) as usize;
@@ -229,7 +231,7 @@ pub fn call_tool(name: &str, a: &Value) -> Result<String> {
                 "{n} shown of {total} strings (min_len {min})\n{out}"
             ))
         }
-        "rte_query" => {
+        "query" => {
             let data = source::read_file(&path)?;
             let name = path
                 .file_name()
@@ -238,7 +240,7 @@ pub fn call_tool(name: &str, a: &Value) -> Result<String> {
             let kind = arg_kind(a)?.unwrap_or_else(|| detect::detect(Some(&name), &data));
             if !matches!(kind, Kind::Json | Kind::Jsonl | Kind::Yaml | Kind::Toml) {
                 return Err(anyhow!(
-                    "rte_query needs JSON, JSONL, YAML or TOML; this file looks like {}",
+                    "query needs JSON, JSONL, YAML or TOML; this file looks like {}",
                     kind.name()
                 ));
             }

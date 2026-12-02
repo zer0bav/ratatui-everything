@@ -78,13 +78,31 @@ The binary viewer is a small triage tool on its own:
 
 ## For AI agents: MCP server
 
-`rte mcp` speaks the [Model Context Protocol](https://modelcontextprotocol.io) over stdio.
+`rte mcp` speaks the [Model Context Protocol](https://modelcontextprotocol.io) over stdio, so
+Claude Code, opencode, Codex, Cursor, Gemini CLI and any other MCP client can read files the way
+you do. No daemon, no network, read-only. Tested end to end with Claude Code and opencode.
+
+**Claude Code**
 
 ```sh
-claude mcp add rte -- rte mcp
+claude mcp add rte -- rte mcp            # add --scope user to have it in every project
 ```
 
-Or in any MCP client config:
+**opencode** (`opencode.json`)
+
+```json
+{ "mcp": { "rte": { "type": "local", "command": ["rte", "mcp"] } } }
+```
+
+**Codex** (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.rte]
+command = "rte"
+args = ["mcp"]
+```
+
+**Cursor, Gemini CLI, Claude Desktop, Windsurf...** (`mcpServers` block)
 
 ```json
 { "mcpServers": { "rte": { "command": "rte", "args": ["mcp"] } } }
@@ -92,12 +110,19 @@ Or in any MCP client config:
 
 | Tool | What it returns |
 |---|---|
-| `rte_detect` | Kind, MIME type and size (reads 8 KiB) |
-| `rte_inspect` | Structured JSON summary: data shape and keys, CSV column stats, log level counts and first errors, markdown outline, image colors, binary hardening/findings/sections/imports/strings, typed directory listing |
-| `rte_render` | The TUI rendered as text, after an optional key script (`"3"`, `"/error<enter>"`, `"jj<enter>"`) — the agent sees exactly what you see |
-| `rte_hexdump` | `hexdump -C` of a byte range |
-| `rte_strings` | Strings with offsets and IOC tags, filterable |
-| `rte_query` | JSON-pointer lookup in JSON / JSONL / YAML / TOML |
+| `detect` | Kind, MIME type and size (reads 8 KiB) |
+| `inspect` | Structured JSON summary: data shape and keys, CSV column stats, log level counts and first errors, markdown outline, image colors, binary hardening/findings/sections/imports/strings, typed directory listing |
+| `render` | The TUI rendered as text, after an optional key script (`"3"`, `"/error<enter>"`, `"jj<enter>"`) — the agent sees exactly what you see |
+| `hexdump` | `hexdump -C` of a byte range |
+| `strings` | Strings with offsets and IOC tags, filterable |
+| `query` | JSON-pointer lookup in JSON / JSONL / YAML / TOML |
+
+Clients prefix tools with the server name, so they show up as `mcp__rte__inspect` in Claude Code
+and `rte_inspect` in opencode. Relative paths resolve against the directory the client starts the
+server in (normally your project). Example prompts that work well:
+
+> *Triage ./dropper.exe with rte: hardening, capability findings, suspicious strings.*
+> *Use rte to render app.log filtered to errors and tell me what failed first.*
 
 The same output is available without MCP:
 
